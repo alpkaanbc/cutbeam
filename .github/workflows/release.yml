@@ -17,12 +17,16 @@ jobs:
         include:
           - os: windows-latest
             cmd: npm run dist:win
-          - os: macos-latest
-            cmd: npm run dist:mac
+            optional: false
           - os: ubuntu-latest
             cmd: npm run dist:linux
+            optional: false
+          - os: macos-latest
+            cmd: npm run dist:mac
+            optional: true
 
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}
 
     steps:
       - name: Checkout repository
