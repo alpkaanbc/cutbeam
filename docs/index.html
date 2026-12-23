@@ -15,13 +15,13 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="canonical" href="https://alpkaanbc.github.io/cutbeam/" />
 
-    <!-- Open Graph / Discord / WhatsApp / LinkedIn -->
+    <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://alpkaanbc.github.io/cutbeam/" />
     <meta property="og:title" content="Cutbeam — Download Full YouTube Videos, Clip Moments &amp; Share" />
     <meta
       property="og:description"
-      content="Minimalist, free &amp; open-source desktop YouTube downloader and video clipper for Windows &amp; Linux. 144p–4K, MP4/MP3/GIF, 9:16 Shorts, and 1-click watch links."
+      content="Minimalist, free &amp; open-source desktop YouTube downloader and video clipper for Windows &amp; Linux. 144p–4K, MP4/MP3/GIF, 9:16 Shorts, 20 languages, and 1-click watch links."
     />
     <meta property="og:image" content="https://alpkaanbc.github.io/cutbeam/social-preview.png" />
     <meta property="og:image:width" content="1280" />
@@ -36,7 +36,7 @@
     />
     <meta name="twitter:image" content="https://alpkaanbc.github.io/cutbeam/social-preview.png" />
 
-    <!-- Structured Data for Google Search -->
+    <!-- Structured Data for Search Engines -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -102,7 +102,6 @@
         padding: 0 24px;
       }
 
-      /* Navbar */
       nav {
         position: sticky;
         top: 0;
@@ -145,31 +144,6 @@
         gap: 10px;
       }
 
-      .lang-pill {
-        display: inline-flex;
-        padding: 3px;
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid var(--border);
-      }
-
-      .lang-pill button {
-        border: 0;
-        background: transparent;
-        color: var(--muted);
-        font-size: 12px;
-        font-weight: 600;
-        padding: 5px 10px;
-        border-radius: 7px;
-        cursor: pointer;
-        transition: 0.15s ease;
-      }
-
-      .lang-pill button.active {
-        background: rgba(255, 255, 255, 0.13);
-        color: #fff;
-      }
-
       .btn {
         display: inline-flex;
         align-items: center;
@@ -180,7 +154,7 @@
         font-size: 14px;
         border-radius: 12px;
         padding: 11px 20px;
-        transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+        transition: transform 0.15s ease, background 0.15s ease;
         cursor: pointer;
         border: 1px solid transparent;
       }
@@ -216,7 +190,6 @@
         border-radius: 10px;
       }
 
-      /* Hero */
       .hero {
         padding: 76px 0 42px;
         text-align: center;
@@ -280,10 +253,8 @@
         font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
       }
 
-      /* Showcase Screenshot */
       .showcase {
         margin: 44px auto 72px;
-        position: relative;
       }
 
       .showcase-frame {
@@ -302,7 +273,6 @@
         height: auto;
       }
 
-      /* Three Core Pillars */
       .section-title {
         text-align: center;
         font-size: clamp(24px, 3.2vw, 34px);
@@ -398,7 +368,6 @@
         font-size: 12px;
       }
 
-      /* Secondary Screenshots */
       .dual-shots {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -426,7 +395,6 @@
         border-top: 1px solid rgba(255, 255, 255, 0.06);
       }
 
-      /* Download Grid */
       .download-box {
         background: linear-gradient(180deg, rgba(255, 59, 92, 0.09), rgba(20, 20, 25, 0.85));
         border: 1px solid rgba(255, 59, 92, 0.25);
@@ -518,10 +486,6 @@
           <span>Cutbeam</span>
         </a>
         <div class="nav-actions">
-          <div class="lang-pill" role="group" aria-label="Language">
-            <button type="button" id="btn-tr" onclick="setLang('tr')">TR</button>
-            <button type="button" id="btn-en" onclick="setLang('en')">EN</button>
-          </div>
           <a
             href="https://github.com/alpkaanbc/cutbeam"
             target="_blank"
@@ -529,133 +493,121 @@
             class="btn btn-ghost btn-sm"
             >GitHub</a
           >
-          <a href="#download" class="btn btn-primary btn-sm" data-i18n="navDownload">Download</a>
+          <a href="#download" class="btn btn-primary btn-sm">Download</a>
         </div>
       </div>
     </nav>
 
     <main class="wrap">
-      <!-- Hero -->
       <section class="hero">
         <div class="badge">
           <span class="dot"></span>
-          <span id="version-badge" data-i18n="heroBadge">Free &amp; Open Source · v1.2.0</span>
+          <span id="version-badge">Free &amp; Open Source · v1.2.0</span>
         </div>
 
-        <h1 data-i18n-html="heroTitle">
+        <h1>
           Download Full Videos.<br />
           Clip Exact Moments.<br />
           <span class="grad">Share in One Click.</span>
         </h1>
 
-        <p class="hero-sub" data-i18n="heroSub">
+        <p class="hero-sub">
           Minimalist, ad-free desktop YouTube downloader and video clipper for Windows &amp; Linux.
           Paste or drop any link — save full 144p–4K videos, cut exact seconds, or share watchable
           links effortlessly.
         </p>
 
         <div class="hero-cta">
-          <a id="primary-dl" href="#download" class="btn btn-primary" data-i18n="ctaDownload">
-            Download for Windows (.exe)
-          </a>
+          <a href="#download" class="btn btn-primary">Download Free (.exe / Linux)</a>
           <a
             href="https://github.com/alpkaanbc/cutbeam"
             target="_blank"
             rel="noopener"
             class="btn btn-ghost"
-            data-i18n="ctaSource"
+            >View Source on GitHub</a
           >
-            View Source on GitHub
-          </a>
         </div>
 
-        <div class="meta-line" data-i18n="metaLine">
-          Windows 10/11 &amp; Linux · MIT License · Zero Ads · Auto-Managed yt-dlp &amp; FFmpeg
+        <div class="meta-line">
+          Windows 10/11 &amp; Linux · 20 Languages (Auto-Detected) · MIT License · Zero Ads
         </div>
       </section>
 
-      <!-- Main Studio Screenshot -->
       <section class="showcase">
         <div class="showcase-frame">
-          <img src="./screenshot-studio.png" alt="Cutbeam Studio Interface" />
+          <img src="./screenshot-studio.png" alt="Cutbeam Clip Studio Interface" />
         </div>
       </section>
 
-      <!-- Equal 3 Pillars -->
       <section>
-        <h2 class="section-title" data-i18n="pillarsTitle">Three Workflows. One Clean App.</h2>
-        <p class="section-sub" data-i18n="pillarsSub">
-          Whether you want an entire 4K video, a 15-second vertical clip, or an instant link for
-          friends — Cutbeam stays fast and clutter-free.
+        <h2 class="section-title">Three Workflows. One Clean App.</h2>
+        <p class="section-sub">
+          Whether you want an entire 4K video, a 15-second vertical clip, or an instant watch link
+          for friends — Cutbeam stays fast and clutter-free.
         </p>
 
         <div class="pillars">
           <article class="card">
             <div class="card-icon icon-coral">⬇</div>
-            <h3 data-i18n="p1Title">Download Full Videos</h3>
-            <p data-i18n="p1Desc">
+            <h3>Download Full Videos</h3>
+            <p>
               Save complete YouTube videos or full audio tracks at maximum speed with stream-copy
               remuxing.
             </p>
             <ul>
-              <li data-i18n="p1a">Max / 4K, 1080p, 720p, 480p, 360p, 240p, 144p</li>
-              <li data-i18n="p1b">Live estimated MB / GB size before downloading</li>
-              <li data-i18n="p1c">Remembers your full-video download folder</li>
-              <li data-i18n="p1d">Full MP3 with embedded cover art &amp; ID3 tags</li>
+              <li>Max / 4K, 1080p, 720p, 480p, 360p, 240p, 144p</li>
+              <li>Live estimated MB / GB size before downloading</li>
+              <li>Remembers your full-video download folder</li>
+              <li>Full MP3 with embedded cover art &amp; ID3 tags</li>
             </ul>
           </article>
 
           <article class="card">
             <div class="card-icon icon-emerald">✂</div>
-            <h3 data-i18n="p2Title">Clip Exact Moments</h3>
-            <p data-i18n="p2Desc">
-              Cut only the exact seconds you need without downloading the whole video.
-            </p>
+            <h3>Clip Exact Moments</h3>
+            <p>Cut only the exact seconds you need without downloading the whole video.</p>
             <ul>
-              <li data-i18n="p2a">Ad-free live preview &amp; timeline hover thumbnails</li>
-              <li data-i18n="p2b">Manual MM:SS typing + 15s / 30s / 60s presets</li>
-              <li data-i18n="p2c">MP4, MP3 &amp; GIF + 9:16 Vertical Shorts crop</li>
-              <li data-i18n="p2d">Mute, Discord &lt;10 MB compress &amp; CC subtitles</li>
+              <li>Ad-free live preview &amp; timeline hover thumbnails</li>
+              <li>Manual MM:SS typing + 15s / 30s / 60s presets</li>
+              <li>MP4, MP3 &amp; GIF + 9:16 Vertical Shorts crop</li>
+              <li>Mute, Discord &lt;10 MB compress &amp; CC subtitles</li>
             </ul>
           </article>
 
           <article class="card">
             <div class="card-icon icon-indigo">↗</div>
-            <h3 data-i18n="p3Title">Share in One Click</h3>
-            <p data-i18n="p3Desc">
-              Send clips anywhere with zero login and no annoying download-only landing pages.
-            </p>
+            <h3>Share in One Click</h3>
+            <p>Send clips anywhere with zero login and no annoying download-only landing pages.</p>
             <ul>
-              <li data-i18n="p3a">Watchable video links via Videy &amp; Gofile</li>
-              <li data-i18n="p3b">Copy clip file directly to clipboard (Ctrl+V)</li>
-              <li data-i18n="p3c">Direct Discord Webhook channel posting</li>
-              <li data-i18n="p3d">1-click WhatsApp, Telegram, X &amp; timestamp links</li>
+              <li>Watchable video links via Videy &amp; Gofile</li>
+              <li>Copy clip file directly to clipboard (Ctrl+V)</li>
+              <li>Direct Discord Webhook channel posting</li>
+              <li>1-click WhatsApp, Telegram, X &amp; timestamp links</li>
             </ul>
           </article>
         </div>
       </section>
 
-      <!-- Dual Screenshots -->
       <section class="dual-shots">
         <div class="shot-card">
-          <img src="./screenshot-landing.png" alt="Minimalist Link Paste Screen" />
-          <div class="shot-caption" data-i18n="capLanding">
+          <img src="./screenshot-landing.png" alt="Cutbeam Minimalist Link Paste Screen" />
+          <div class="shot-caption">
             Paste, auto-detect from clipboard, or drag-and-drop any YouTube link.
           </div>
         </div>
         <div class="shot-card">
-          <img src="./screenshot-full.png" alt="All Resolutions with Live File Size" />
-          <div class="shot-caption" data-i18n="capQuality">
-            Every resolution from 144p to Max with real-time file size estimates.
+          <img src="./screenshot-full.png" alt="Cutbeam Full Video Mode &amp; Quality Picker" />
+          <div class="shot-caption">
+            Full Video mode with every resolution (144p to Max) and live file size estimates.
           </div>
         </div>
       </section>
 
-      <!-- Download Section -->
       <section id="download" class="download-box">
-        <h2 class="section-title" data-i18n="dlTitle">Download Cutbeam</h2>
-        <p class="section-sub" style="margin-bottom: 0" data-i18n="dlSub">
-          Free, open source, and ready to run — FFmpeg bundled, yt-dlp managed automatically.
+        <h2 class="section-title">Download Cutbeam</h2>
+        <p class="section-sub" style="margin-bottom: 0">
+          Free, open source, and ready to run — FFmpeg bundled, yt-dlp managed automatically, 20
+          languages built in.
         </p>
 
         <div class="dl-grid">
@@ -665,7 +617,7 @@
             class="dl-item"
           >
             <div class="dl-left">
-              <div class="dl-title" data-i18n="winSetup">Windows Installer</div>
+              <div class="dl-title">Windows Installer</div>
               <div class="dl-sub">Cutbeam Setup .exe · x64</div>
             </div>
             <span>⬇</span>
@@ -677,7 +629,7 @@
             class="dl-item"
           >
             <div class="dl-left">
-              <div class="dl-title" data-i18n="winPortable">Windows Portable</div>
+              <div class="dl-title">Windows Portable</div>
               <div class="dl-sub">Cutbeam .exe · No Install</div>
             </div>
             <span>⬇</span>
@@ -713,9 +665,8 @@
           target="_blank"
           rel="noopener"
           style="color: #a1a1aa; font-size: 13px; text-decoration: none"
-          data-i18n="allReleases"
         >
-          Browse all releases &amp; checksums on GitHub →
+          Browse all releases on GitHub →
         </a>
       </section>
 
@@ -734,125 +685,13 @@
     </main>
 
     <script>
-      const i18n = {
-        en: {
-          navDownload: 'Download',
-          heroBadge: 'Free & Open Source · ',
-          heroTitle:
-            'Download Full Videos.<br />Clip Exact Moments.<br /><span class="grad">Share in One Click.</span>',
-          heroSub:
-            'Minimalist, ad-free desktop YouTube downloader and video clipper for Windows & Linux. Paste or drop any link — save full 144p–4K videos, cut exact seconds, or share watchable links effortlessly.',
-          ctaDownload: 'Download Free (.exe / Linux)',
-          ctaSource: 'View Source on GitHub',
-          metaLine:
-            'Windows 10/11 & Linux · 20 Languages (Auto-Detected) · MIT License · Zero Ads',
-          pillarsTitle: 'Three Workflows. One Clean App.',
-          pillarsSub:
-            'Whether you want an entire 4K video, a 15-second vertical clip, or an instant watch link for friends — Cutbeam stays fast and clutter-free.',
-          p1Title: 'Download Full Videos',
-          p1Desc:
-            'Save complete YouTube videos or full audio tracks at maximum speed with stream-copy remuxing.',
-          p1a: 'Max / 4K, 1080p, 720p, 480p, 360p, 240p, 144p',
-          p1b: 'Live estimated MB / GB size before downloading',
-          p1c: 'Remembers your full-video download folder',
-          p1d: 'Full MP3 with embedded cover art & ID3 tags',
-          p2Title: 'Clip Exact Moments',
-          p2Desc: 'Cut only the exact seconds you need without downloading the whole video.',
-          p2a: 'Ad-free live preview & timeline hover thumbnails',
-          p2b: 'Manual MM:SS typing + 15s / 30s / 60s presets',
-          p2c: 'MP4, MP3 & GIF + 9:16 Vertical Shorts crop',
-          p2d: 'Mute, Discord <10 MB compress & CC subtitles',
-          p3Title: 'Share in One Click',
-          p3Desc: 'Send clips anywhere with zero login and no annoying download-only landing pages.',
-          p3a: 'Watchable video links via Videy & Gofile',
-          p3b: 'Copy clip file directly to clipboard (Ctrl+V)',
-          p3c: 'Direct Discord Webhook channel posting',
-          p3d: '1-click WhatsApp, Telegram, X & timestamp links',
-          capLanding: 'Paste, auto-detect from clipboard, or drag-and-drop any YouTube link.',
-          capQuality: 'Every resolution from 144p to Max with real-time file size estimates.',
-          dlTitle: 'Download Cutbeam',
-          dlSub: 'Free, open source, and ready to run — FFmpeg bundled, yt-dlp managed automatically.',
-          winSetup: 'Windows Installer',
-          winPortable: 'Windows Portable',
-          allReleases: 'Browse all releases on GitHub →',
-        },
-        tr: {
-          navDownload: 'İndir',
-          heroBadge: 'Ücretsiz & Açık Kaynak · ',
-          heroTitle:
-            'Tam Video İndir.<br />Saniye Saniye Klip Kes.<br /><span class="grad">Tek Tıkla Paylaş.</span>',
-          heroSub:
-            "Windows ve Linux için sade, reklamsız, açık kaynaklı YouTube video indirici ve klip aracı. Linki yapıştır veya sürükle — 144p'den 4K'ya tam video indir, istediğin aralığı kes veya doğrudan izleme linki paylaş.",
-          ctaDownload: 'Ücretsiz İndir (.exe / Linux)',
-          ctaSource: "GitHub'da İncele",
-          metaLine:
-            'Windows 10/11 & Linux · 20 Dil (Otomatik Algılama) · MIT Lisansı · Reklamsız',
-          pillarsTitle: 'Üç Güçlü İşlev. Tek Sade Uygulama.',
-          pillarsSub:
-            'İster 4K tam video indir, ister 15 saniyelik dikey klip kes, ister arkadaşlarına doğrudan izleme linki gönder — hepsi zahmetsiz.',
-          p1Title: 'Tam Video İndirme',
-          p1Desc:
-            'YouTube videolarını veya tam ses dosyalarını gereksiz yeniden kodlama olmadan tam hızda indir.',
-          p1a: 'Max / 4K, 1080p, 720p, 480p, 360p, 240p, 144p',
-          p1b: 'İndirmeden önce canlı MB / GB boyut tahmini',
-          p1c: 'Seçtiğin indirme klasörünü otomatik hatırlar',
-          p1d: 'Albüm kapaklı ve etiketli tam MP3 indirme',
-          p2Title: 'Hassas Klip Kesme',
-          p2Desc: 'Tüm videoyu indirmeden yalnızca seçtiğin dakika ve saniyeleri saniyeler içinde kes.',
-          p2a: 'Reklamsız canlı önizleme & zaman çubuğu kare önizleme',
-          p2b: 'Elle DK:SN yazma + 15s / 30s / 60s hazır süreler',
-          p2c: 'MP4, MP3, GIF + 9:16 Dikey Shorts kırpma',
-          p2d: 'Sessiz klip, Discord <10 MB sıkıştırma & CC altyazı',
-          p3Title: 'Tek Tıkla Paylaşım',
-          p3Desc:
-            'Üyelik gerektirmeden ve indirme sitesine yönlendirmeden doğrudan izlenebilir link üret.',
-          p3a: 'Videy & Gofile ile doğrudan izleme sayfası linki',
-          p3b: 'Dosyayı panoya kopyala (Discord/WhatsApp Ctrl+V)',
-          p3c: 'Discord Webhook ile kanala doğrudan gönderim',
-          p3d: 'Tek tıkla WhatsApp, Telegram, X & zamanlı link',
-          capLanding: 'YouTube linkini yapıştır, panodan tek tıkla aç veya pencereye sürükle-bırak.',
-          capQuality: "144p'den Max'a tüm çözünürlükler ve anlık tahmini dosya boyutu.",
-          dlTitle: "Cutbeam'i İndir",
-          dlSub: 'Ücretsiz, açık kaynaklı ve kurulum zahmetsiz — FFmpeg gömülü, yt-dlp otomatik.',
-          winSetup: 'Windows Kurulum (Installer)',
-          winPortable: 'Windows Taşınabilir (Kurulumsuz)',
-          allReleases: "GitHub'da tüm sürümleri gör →",
-        },
-      };
-
-      let latestTag = 'v1.2.0';
-      let currentLang = (navigator.language || 'en').toLowerCase().startsWith('tr') ? 'tr' : 'en';
-
-      function setLang(lang) {
-        currentLang = lang;
-        document.documentElement.lang = lang;
-        document.getElementById('btn-tr').classList.toggle('active', lang === 'tr');
-        document.getElementById('btn-en').classList.toggle('active', lang === 'en');
-        const dict = i18n[lang];
-        document.querySelectorAll('[data-i18n]').forEach((el) => {
-          const key = el.getAttribute('data-i18n');
-          if (key === 'heroBadge') {
-            el.textContent = dict[key] + latestTag;
-          } else if (dict[key]) {
-            el.textContent = dict[key];
-          }
-        });
-        document.querySelectorAll('[data-i18n-html]').forEach((el) => {
-          const key = el.getAttribute('data-i18n-html');
-          if (dict[key]) el.innerHTML = dict[key];
-        });
-      }
-
-      setLang(currentLang);
-
-      // Hydrate exact direct download links from latest GitHub Release
       fetch('https://api.github.com/repos/alpkaanbc/cutbeam/releases/latest')
         .then((r) => (r.ok ? r.json() : null))
         .then((rel) => {
           if (!rel || !rel.assets) return;
           if (rel.tag_name) {
-            latestTag = rel.tag_name;
-            setLang(currentLang);
+            document.getElementById('version-badge').textContent =
+              'Free & Open Source · ' + rel.tag_name;
           }
           const find = (re) => rel.assets.find((a) => re.test(a.name))?.browser_download_url;
           const setup = find(/Setup.*\.exe$/i);
