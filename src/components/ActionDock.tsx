@@ -8,10 +8,14 @@ import {
   ExternalLink,
   FolderOpen,
   HardDrive,
+  Minimize2,
   Play,
   RectangleHorizontal,
   RectangleVertical,
   Share2,
+  Subtitles,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -22,6 +26,7 @@ import type {
   ClipRecord,
   DefaultUploadHost,
   ShareHost,
+  SubtitleTrack,
 } from '../../electron/types';
 import type { Translations } from '../i18n/translations';
 import { formatBytes, getFolderShortName } from '../utils/time';
@@ -35,6 +40,10 @@ interface ActionDockProps {
   format: ClipFormat;
   quality: ClipQuality;
   aspect: ClipAspect;
+  mute: boolean;
+  discordCompress: boolean;
+  subtitleLang: string | null;
+  subtitles: SubtitleTrack[];
   availableQualities: number[];
   qualitySizes: Record<number, number>;
   videoDuration: number;
@@ -45,6 +54,9 @@ interface ActionDockProps {
   onChangeFormat: (f: ClipFormat) => void;
   onChangeQuality: (q: ClipQuality) => void;
   onChangeAspect: (a: ClipAspect) => void;
+  onToggleMute: () => void;
+  onToggleDiscordCompress: () => void;
+  onChangeSubtitleLang: (lang: string | null) => void;
   busy: boolean;
   progress: ClipProgress | null;
   lastResult: ClipRecord | null;
@@ -81,6 +93,10 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   format,
   quality,
   aspect,
+  mute,
+  discordCompress,
+  subtitleLang,
+  subtitles,
   availableQualities,
   qualitySizes,
   videoDuration,
@@ -91,6 +107,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onChangeFormat,
   onChangeQuality,
   onChangeAspect,
+  onToggleMute,
+  onToggleDiscordCompress,
+  onChangeSubtitleLang,
   busy,
   progress,
   lastResult,
@@ -112,17 +131,29 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 }) => {
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
+  const [subMenuOpen, setSubMenuOpen] = useState(false);
   const qualityMenuRef = useRef<HTMLDivElement>(null);
+  const subMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!qualityMenuOpen) return;
+    if (!qualityMenuOpen && !subMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (qualityMenuRef.current && !qualityMenuRef.current.contains(e.target as Node)) {
+      if (
+        qualityMenuOpen &&
+        qualityMenuRef.current &&
+        !qualityMenuRef.current.contains(e.target as Node)
+      ) {
         setQualityMenuOpen(false);
+      }
+      if (subMenuOpen && subMenuRef.current && !subMenuRef.current.contains(e.target as Node)) {
+        setSubMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setQualityMenuOpen(false);
+      if (e.key === 'Escape') {
+        setQualityMenuOpen(false);
+        setSubMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -130,7 +161,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       document.removeEventListener('mousedown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [qualityMenuOpen]);
+  }, [qualityMenuOpen, subMenuOpen]);
 
   const stageLabel = (() => {
     if (!progress) return t.stagePreparing;
@@ -241,7 +272,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
             {isFull && <span className="hidden sm:inline">{t.openFolder}</span>}
           </button>
 
-          {/* Share & clipboard actions only for clips (not full videos) */}
           {!isFull && (
             <>
               <button
@@ -326,16 +356,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     );
   }
 
-  // Quality options: while background hydration is running, show all 7 standard choices;
-  // once ready, show all resolutions available on this video (including 360p, 240p, 144p).
   const qualityOptions = ALL_QUALITIES.filter((q) => {
     if (!q.height) return true;
     if (!formatsReady || availableQualities.length === 0) return true;
     return availableQualities.some((h) => h >= q.height!);
   });
 
-  const activeQualityLabel =
-    ALL_QUALITIES.find((q) => q.id === quality)?.label || quality;
+  const activeQualityLabel = ALL_QUALITIES.find((q) => q.id === quality)?.label || quality;
 
   const activeFormat: ClipFormat = mode === 'full' && format === 'gif' ? 'mp4' : format;
   const formats: Array<{ id: ClipFormat; label: string }> =
@@ -355,7 +382,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const resolveHeightForQuality = (qId: ClipQuality): number | undefined => {
     const targetCap = ALL_QUALITIES.find((q) => q.id === qId)?.height;
     if (!targetCap) return maxAvailHeight;
-    // Find highest available height <= targetCap (matches backend download selection)
     const matched = availableQualities.find((h) => h <= targetCap);
     return matched ?? availableQualities[availableQualities.length - 1];
   };
@@ -364,15 +390,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     const dur = mode === 'full' ? Math.max(1, videoDuration) : Math.max(1, clipDuration);
 
     if (activeFormat === 'mp3') {
-      // 192 kbps MP3 = 24,000 bytes/sec
-      return Math.round(dur * 24_000);
+      return Math.round(dur * 24_000) + 18_000;
     }
 
     if (activeFormat === 'gif') {
       return Math.round(dur * (aspect === 'vertical' ? 500_000 : 750_000));
     }
 
-    // MP4 estimation from YouTube stream metadata
     const h = resolveHeightForQuality(qId);
     const fullBytes = h ? qualitySizes[h] : undefined;
     if (!fullBytes || fullBytes <= 0) return null;
@@ -383,14 +407,19 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
     const totalDur = Math.max(1, videoDuration);
     const ratio = Math.min(1, dur / totalDur);
-    // Account for H.264 crf 23 + 128k AAC re-encode during clipping
     const approxAudioFull = Math.min(fullBytes * 0.45, totalDur * 16_000);
     const approxVideoFull = Math.max(0, fullBytes - approxAudioFull);
     const aspectFactor = aspect === 'vertical' ? 0.92 : 0.85;
-    return Math.max(
+    const audioPart = mute ? 0 : dur * 16_000;
+    const rawEst = Math.max(
       40_000,
-      Math.round(approxVideoFull * ratio * aspectFactor + dur * 16_000),
+      Math.round(approxVideoFull * ratio * aspectFactor + audioPart),
     );
+
+    if (discordCompress) {
+      return Math.min(rawEst, Math.round(9.4 * 1024 * 1024));
+    }
+    return rawEst;
   };
 
   const getSizeHint = (q: { id: ClipQuality; height?: number }): string | null => {
@@ -399,11 +428,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   };
 
   const currentEstimatedSize = estimateBytes(quality);
+  const activeSubtitle = subtitles.find((s) => s.lang === subtitleLang) || null;
 
   return (
-    <div className="w-full glass-panel rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shrink-0">
-      {/* Left: Format, Quality Picker (Max..144p), Aspect or Save Folder */}
-      <div className="flex items-center gap-2 flex-wrap">
+    <div className="w-full glass-panel rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 shrink-0">
+      {/* Left: Format, Quality, Aspect, Mute, <10MB, CC, Size Badge */}
+      <div className="flex items-center gap-1.5 flex-wrap">
         {/* Format Segmented Control */}
         <div className="flex items-center p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
           {formats.map((f) => (
@@ -411,7 +441,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               key={f.id}
               type="button"
               onClick={() => onChangeFormat(f.id)}
-              className={`h-8 px-3 rounded-[9px] text-[12px] font-medium transition-all ${
+              className={`h-8 px-2.5 rounded-[9px] text-[12px] font-medium transition-all ${
                 activeFormat === f.id
                   ? 'bg-white/[0.12] text-white shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -422,13 +452,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           ))}
         </div>
 
-        {/* Sleek Quality Popover Selector (Max, 1080p, 720p, 480p, 360p, 240p, 144p) */}
+        {/* Sleek Quality Popover Selector */}
         {activeFormat === 'mp4' && (
           <div className="relative" ref={qualityMenuRef}>
             <button
               type="button"
-              onClick={() => setQualityMenuOpen((v) => !v)}
-              className={`h-9 px-3 rounded-xl border flex items-center gap-2 text-[12.5px] font-medium transition-all ${
+              onClick={() => {
+                setSubMenuOpen(false);
+                setQualityMenuOpen((v) => !v);
+              }}
+              className={`h-9 px-2.5 rounded-xl border flex items-center gap-1.5 text-[12px] font-medium transition-all ${
                 qualityMenuOpen
                   ? 'bg-white/[0.13] border-white/[0.2] text-white'
                   : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-200'
@@ -443,7 +476,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
             </button>
 
             {qualityMenuOpen && (
-              <div className="absolute left-0 bottom-full mb-2 w-[172px] rounded-2xl bg-[#131317]/[0.98] backdrop-blur-2xl border border-white/[0.11] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.92)] p-1.5 z-50 animate-slide-up">
+              <div className="absolute left-0 bottom-full mb-2 w-[176px] rounded-2xl bg-[#131317]/[0.98] backdrop-blur-2xl border border-white/[0.11] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.92)] p-1.5 z-50 animate-slide-up">
                 {qualityOptions.map((q) => {
                   const selected = quality === q.id;
                   const sizeHint = getSizeHint(q);
@@ -504,6 +537,106 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           </button>
         )}
 
+        {/* Clip Mode (MP4): Mute Toggle */}
+        {mode === 'clip' && activeFormat === 'mp4' && (
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className={`h-9 w-9 rounded-xl border flex items-center justify-center transition-all ${
+              mute
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                : 'bg-white/[0.04] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.08]'
+            }`}
+            title={t.muteClip}
+            aria-label={t.muteClip}
+          >
+            {mute ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
+        )}
+
+        {/* Clip Mode (MP4): Discord <10 MB Compress Toggle */}
+        {mode === 'clip' && activeFormat === 'mp4' && (
+          <button
+            type="button"
+            onClick={onToggleDiscordCompress}
+            className={`h-9 px-2.5 rounded-xl border flex items-center gap-1 text-[11.5px] font-mono font-medium transition-all ${
+              discordCompress
+                ? 'bg-indigo-500/20 border-indigo-400/45 text-indigo-300'
+                : 'bg-white/[0.04] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.08]'
+            }`}
+            title={t.discordCompact}
+          >
+            <Minimize2 className="w-3 h-3" />
+            <span>&lt;10MB</span>
+          </button>
+        )}
+
+        {/* Clip Mode (MP4/GIF): Optional Burn-in Subtitles (only when video has subtitles) */}
+        {mode === 'clip' && activeFormat !== 'mp3' && subtitles.length > 0 && (
+          <div className="relative" ref={subMenuRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setQualityMenuOpen(false);
+                setSubMenuOpen((v) => !v);
+              }}
+              className={`h-9 px-2.5 rounded-xl border flex items-center gap-1 text-[11.5px] font-medium transition-all ${
+                activeSubtitle
+                  ? 'bg-[#ff3b5c]/15 border-[#ff3b5c]/40 text-[#ff8fa2]'
+                  : 'bg-white/[0.04] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.08]'
+              }`}
+              title={t.subtitlesLabel}
+            >
+              <Subtitles className="w-3.5 h-3.5" />
+              <span className="uppercase font-mono text-[11px]">
+                {activeSubtitle ? activeSubtitle.lang.split('-')[0] : 'CC'}
+              </span>
+            </button>
+
+            {subMenuOpen && (
+              <div className="absolute left-0 bottom-full mb-2 w-[196px] max-h-[240px] overflow-y-auto rounded-2xl bg-[#131317]/[0.98] backdrop-blur-2xl border border-white/[0.11] shadow-[0_20px_50px_-12px_rgba(0,0,0,0.92)] p-1.5 z-50 animate-slide-up">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeSubtitleLang(null);
+                    setSubMenuOpen(false);
+                  }}
+                  className={`w-full py-1.5 px-2.5 rounded-xl flex items-center justify-between text-[12px] transition-colors ${
+                    !subtitleLang
+                      ? 'bg-white/[0.1] text-white font-medium'
+                      : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  <span>{t.subtitlesOff}</span>
+                  {!subtitleLang && <Check className="w-3.5 h-3.5" />}
+                </button>
+                <div className="h-px bg-white/[0.06] my-1 mx-1.5" />
+                {subtitles.map((sub) => {
+                  const selected = subtitleLang === sub.lang;
+                  return (
+                    <button
+                      key={sub.lang}
+                      type="button"
+                      onClick={() => {
+                        onChangeSubtitleLang(sub.lang);
+                        setSubMenuOpen(false);
+                      }}
+                      className={`w-full py-1.5 px-2.5 rounded-xl flex items-center justify-between gap-2 text-[12px] transition-colors ${
+                        selected
+                          ? 'bg-[#ff3b5c]/20 text-[#ff8fa2] font-medium'
+                          : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white'
+                      }`}
+                    >
+                      <span className="truncate">{sub.label}</span>
+                      {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Full Video Mode: Remembered Save Folder Pill */}
         {mode === 'full' && (
           <button
@@ -519,14 +652,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           </button>
         )}
 
-        {/* Live Estimated File Size Badge (updates dynamically with resolution, format, range & aspect) */}
+        {/* Live Estimated File Size Badge */}
         <div
-          className="h-9 px-3 rounded-xl bg-white/[0.03] border border-white/[0.07] flex items-center gap-1.5 text-[12px] font-mono tabular-nums text-zinc-400"
+          className="h-9 px-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07] flex items-center gap-1.5 text-[12px] font-mono tabular-nums text-zinc-400"
           title={currentEstimatedSize ? `~${formatBytes(currentEstimatedSize)}` : t.loadingQualities}
         >
           <HardDrive className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
           <span className={currentEstimatedSize ? 'text-zinc-200 font-medium' : 'text-zinc-500'}>
-            {currentEstimatedSize ? `~${formatBytes(currentEstimatedSize)}` : '...'}
+            {currentEstimatedSize
+              ? `${discordCompress && mode === 'clip' && activeFormat === 'mp4' ? '≤' : '~'}${formatBytes(currentEstimatedSize)}`
+              : '...'}
           </span>
         </div>
       </div>
@@ -546,7 +681,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           <button
             type="button"
             onClick={onDownload}
-            className="h-10 px-5 rounded-xl bg-[#ff3b5c] hover:bg-[#ff5270] active:scale-[0.98] text-white text-[13.5px] font-semibold flex items-center gap-2 shadow-[0_8px_24px_-6px_rgba(255,59,92,0.7)] transition-all"
+            className="h-10 px-4.5 px-4 rounded-xl bg-[#ff3b5c] hover:bg-[#ff5270] active:scale-[0.98] text-white text-[13.5px] font-semibold flex items-center gap-2 shadow-[0_8px_24px_-6px_rgba(255,59,92,0.7)] transition-all"
           >
             <Download className="w-4 h-4" />
             <span>{t.download}</span>
@@ -556,7 +691,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
             <button
               type="button"
               onClick={() => setShareMenuOpen((v) => !v)}
-              className={`h-10 px-4 rounded-xl border text-[13.5px] font-medium flex items-center gap-2 active:scale-[0.98] transition-all ${
+              className={`h-10 px-3.5 rounded-xl border text-[13.5px] font-medium flex items-center gap-1.5 active:scale-[0.98] transition-all ${
                 shareMenuOpen
                   ? 'bg-white/[0.14] border-white/[0.2] text-white'
                   : 'bg-white/[0.07] hover:bg-white/[0.12] border-white/[0.1] text-zinc-100'

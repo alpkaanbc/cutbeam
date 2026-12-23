@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
-import { Check, FolderOpen, Loader2, RefreshCw, X } from 'lucide-react';
-import type { AppSettings, ClipQuality, DefaultUploadHost, EngineStatus } from '../../electron/types';
+import { ArrowUpRight, Check, FolderOpen, Loader2, RefreshCw, X } from 'lucide-react';
+import type {
+  AppSettings,
+  ClipQuality,
+  CookieBrowser,
+  DefaultUploadHost,
+  EngineStatus,
+  UpdateInfo,
+} from '../../electron/types';
 import type { Translations } from '../i18n/translations';
 
 interface SettingsModalProps {
@@ -8,9 +15,12 @@ interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   settings: AppSettings;
+  appVersion: string;
+  updateInfo: UpdateInfo | null;
   engineStatus: EngineStatus | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onUpdateEngine: () => Promise<void>;
+  onCheckUpdate: () => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -18,11 +28,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   onClose,
   settings,
+  appVersion,
+  updateInfo,
   engineStatus,
   onUpdateSettings,
   onUpdateEngine,
+  onCheckUpdate,
 }) => {
   const [updatingEngine, setUpdatingEngine] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   if (!open) return null;
 
@@ -51,6 +65,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    try {
+      await onCheckUpdate();
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   const qualities: Array<{ id: ClipQuality; label: string }> = [
     { id: 'best', label: 'Max' },
     { id: '1080', label: '1080p' },
@@ -69,6 +92,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'catbox', label: t.hostCatbox },
   ];
 
+  const browsers: Array<{ id: CookieBrowser; label: string }> = [
+    { id: 'none', label: t.cookieBrowserOff },
+    { id: 'chrome', label: 'Chrome' },
+    { id: 'edge', label: 'Edge' },
+    { id: 'firefox', label: 'Firefox' },
+    { id: 'brave', label: 'Brave' },
+    { id: 'opera', label: 'Opera' },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in">
       <div className="absolute inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
@@ -85,7 +117,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+        <div className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
           {/* Clip Save Directory */}
           <div className="space-y-1.5">
             <label className="text-[11.5px] font-medium text-zinc-400">{t.clipFolder}</label>
@@ -179,6 +211,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {/* Browser Cookies (Age / Restricted Videos) */}
+          <div className="space-y-1.5">
+            <label className="text-[11.5px] font-medium text-zinc-400">{t.cookieBrowser}</label>
+            <select
+              value={settings.cookieBrowser}
+              onChange={(e) =>
+                onUpdateSettings({ cookieBrowser: e.target.value as CookieBrowser })
+              }
+              className="w-full h-9 px-3 rounded-xl bg-[#1a1a20] border border-white/[0.08] text-[12.5px] text-zinc-200 outline-none focus:border-[#ff3b5c]/60"
+            >
+              {browsers.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Discord Webhook */}
           <div className="space-y-1.5">
             <label className="text-[11.5px] font-medium text-zinc-400">
@@ -217,36 +267,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </label>
           </div>
 
-          {/* Engine Status & Update */}
-          <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[12.5px] font-medium text-zinc-200">{t.engineSection}</div>
-              <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-1.5 mt-0.5">
-                {engineStatus?.ytdlpReady && <Check className="w-3 h-3 text-emerald-400" />}
-                <span>
-                  {engineStatus?.ytdlpVersion || (engineStatus?.ytdlpReady ? t.ready : '...')}
-                </span>
+          {/* Engine & App Version Footer */}
+          <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[12.5px] font-medium text-zinc-200">{t.engineSection}</div>
+                <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-1.5 mt-0.5">
+                  {engineStatus?.ytdlpReady && <Check className="w-3 h-3 text-emerald-400" />}
+                  <span>
+                    {engineStatus?.ytdlpVersion || (engineStatus?.ytdlpReady ? t.ready : '...')}
+                  </span>
+                </div>
               </div>
+
+              <button
+                type="button"
+                onClick={handleUpdateEngine}
+                disabled={updatingEngine || engineStatus?.downloading}
+                className="h-8 px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-[12px] font-medium text-zinc-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+              >
+                {updatingEngine || engineStatus?.downloading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{t.updatingEngine}</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t.updateEngine}</span>
+                  </>
+                )}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleUpdateEngine}
-              disabled={updatingEngine || engineStatus?.downloading}
-              className="h-8.5 py-1.5 px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] text-[12px] font-medium text-zinc-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
-            >
-              {updatingEngine || engineStatus?.downloading ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{t.updatingEngine}</span>
-                </>
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-[11.5px] font-mono text-zinc-500">Cutbeam v{appVersion}</span>
+              {updateInfo?.hasUpdate ? (
+                <button
+                  type="button"
+                  onClick={() => window.cutbeam.shell.openExternal(updateInfo.releaseUrl)}
+                  className="h-7 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11.5px] font-medium text-emerald-300 flex items-center gap-1 transition-colors"
+                >
+                  <span>v{updateInfo.latestVersion}</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
               ) : (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{t.updateEngine}</span>
-                </>
+                <button
+                  type="button"
+                  onClick={handleCheckUpdate}
+                  disabled={checkingUpdate}
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] text-[11.5px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  {checkingUpdate && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{t.checkUpdate}</span>
+                </button>
               )}
-            </button>
+            </div>
           </div>
         </div>
       </div>

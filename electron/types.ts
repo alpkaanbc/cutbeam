@@ -4,11 +4,32 @@ export type ClipAspect = 'original' | 'vertical';
 export type ShareHost = 'videy' | 'gofile' | 'litterbox-72h' | 'litterbox-24h' | 'catbox' | 'discord';
 export type DefaultUploadHost = 'videy' | 'gofile' | 'litterbox-72h' | 'litterbox-24h' | 'catbox';
 export type AppLanguage = 'tr' | 'en';
+export type CookieBrowser = 'none' | 'chrome' | 'edge' | 'firefox' | 'brave' | 'opera';
 
 export interface VideoChapter {
   title: string;
   startTime: number;
   endTime: number;
+}
+
+export interface StoryboardFragment {
+  url: string;
+  duration: number;
+}
+
+export interface VideoStoryboard {
+  width: number;
+  height: number;
+  rows: number;
+  cols: number;
+  fragments: StoryboardFragment[];
+}
+
+export interface SubtitleTrack {
+  lang: string;
+  label: string;
+  url: string;
+  isAuto: boolean;
 }
 
 export interface VideoInfo {
@@ -22,6 +43,8 @@ export interface VideoInfo {
   availableQualities: number[];
   qualitySizes: Record<number, number>;
   chapters: VideoChapter[];
+  storyboard: VideoStoryboard | null;
+  subtitles: SubtitleTrack[];
   formatsReady: boolean;
 }
 
@@ -31,6 +54,8 @@ export interface VideoFormatsUpdate {
   qualitySizes: Record<number, number>;
   previewUrl?: string | null;
   chapters?: VideoChapter[];
+  storyboard?: VideoStoryboard | null;
+  subtitles?: SubtitleTrack[];
   formatsReady: boolean;
 }
 
@@ -38,12 +63,17 @@ export interface ClipRequest {
   url: string;
   videoId: string;
   title: string;
+  channel?: string;
+  customFileName?: string;
   thumbnail: string;
   startTime: number;
   endTime: number;
   format: ClipFormat;
   quality: ClipQuality;
   aspect: ClipAspect;
+  mute?: boolean;
+  discordCompress?: boolean;
+  subtitleLang?: string | null;
   outputDir?: string;
 }
 
@@ -51,6 +81,8 @@ export interface FullVideoRequest {
   url: string;
   videoId: string;
   title: string;
+  channel?: string;
+  customFileName?: string;
   thumbnail: string;
   duration: number;
   format: 'mp4' | 'mp3';
@@ -102,6 +134,13 @@ export interface EngineStatus {
   error?: string;
 }
 
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  releaseUrl: string;
+  hasUpdate: boolean;
+}
+
 export interface AppSettings {
   language: AppLanguage;
   outputDir: string;
@@ -109,6 +148,7 @@ export interface AppSettings {
   defaultQuality: ClipQuality;
   defaultShareHost: DefaultUploadHost;
   discordWebhookUrl: string;
+  cookieBrowser: CookieBrowser;
   autoDetectClipboard: boolean;
   openFolderAfterDownload: boolean;
 }

@@ -8,6 +8,7 @@ import type {
   FullVideoRequest,
   ShareHost,
   ShareResult,
+  UpdateInfo,
   VideoFormatsUpdate,
   VideoInfo,
 } from './types';
@@ -22,6 +23,15 @@ const api = {
       const listener = (_e: Electron.IpcRendererEvent, maximized: boolean) => cb(maximized);
       ipcRenderer.on('window:maximized', listener);
       return () => ipcRenderer.removeListener('window:maximized', listener);
+    },
+  },
+  app: {
+    getVersion: () => ipcRenderer.invoke('app:version') as Promise<string>,
+    checkUpdate: () => ipcRenderer.invoke('app:check-update') as Promise<UpdateInfo>,
+    onUpdateAvailable: (cb: (info: UpdateInfo) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, info: UpdateInfo) => cb(info);
+      ipcRenderer.on('app:update-available', listener);
+      return () => ipcRenderer.removeListener('app:update-available', listener);
     },
   },
   engine: {

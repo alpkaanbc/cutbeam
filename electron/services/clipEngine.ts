@@ -1,27 +1,37 @@
 import crypto from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   ClipProgress,
   ClipQuality,
   ClipRecord,
   ClipRequest,
+  CookieBrowser,
   FullVideoRequest,
+  StoryboardFragment,
+  SubtitleTrack,
   VideoChapter,
   VideoFormatsUpdate,
   VideoInfo,
+  VideoStoryboard,
 } from '../types';
 import { binManager } from './binManager';
 import { streamProxy } from './streamProxy';
+import { buildFfmpegSubtitleFilter, prepareClipSubtitlesSrt } from './subtitleHelper';
 
 interface RawYtDlpFormat {
   format_id?: string;
+  format_note?: string;
   ext?: string;
   vcodec?: string;
   acodec?: string;
   height?: number;
   width?: number;
+  rows?: number;
+  columns?: number;
+  fragments?: Array<{ url?: string; duration?: number }>;
   fps?: number;
   abr?: number;
   tbr?: number;
@@ -30,6 +40,12 @@ interface RawYtDlpFormat {
   url?: string;
   protocol?: string;
   http_headers?: Record<string, string>;
+}
+
+interface RawSubtitleEntry {
+  ext?: string;
+  url?: string;
+  name?: string;
 }
 
 interface RawYtDlpInfo {
@@ -43,6 +59,8 @@ interface RawYtDlpInfo {
   thumbnails?: Array<{ url?: string; width?: number; height?: number }>;
   formats?: RawYtDlpFormat[];
   chapters?: Array<{ title?: string; start_time?: number; end_time?: number }>;
+  subtitles?: Record<string, RawSubtitleEntry[]>;
+  automatic_captions?: Record<string, RawSubtitleEntry[]>;
 }
 
 interface CachedVideoStreams {
@@ -50,11 +68,12 @@ interface CachedVideoStreams {
   fetchedAt: number;
   info: VideoInfo;
   formats: RawYtDlpFormat[];
+  subtitles: SubtitleTrack[];
   formatsReady: boolean;
   hydrationPromise: Promise<void> | null;
 }
 
-const STREAM_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (YouTube URLs live ~6h)
+const STREAM_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const QUALITY_HEIGHT_MAP: Record<ClipQuality, number | null> = {
   best: null,
   '1080': 1080,
@@ -64,6 +83,8 @@ const QUALITY_HEIGHT_MAP: Record<ClipQuality, number | null> = {
   '240': 240,
   '144': 144,
 };
+
+const PRIORITY_SUB_LANGS = ['tr', 'en', 'en-orig', 'tr-orig', 'de', 'fr', 'es', 'ru', 'ar', 'ja', 'ko', 'pt', 'it'];
 
 function formatClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -93,7 +114,7 @@ function sanitizeFileName(name: string): string {
       .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 80) || 'youtube-video'
+      .slice(0, 84) || 'youtube-video'
   );
 }
 
@@ -223,6 +244,104 @@ function pickBestProgressive(formats: RawYtDlpFormat[]): RawYtDlpFormat | null {
   return candidates[0] || null;
 }
 
+function extractBestStoryboard(formats: RawYtDlpFormat[]): VideoStoryboard | null {
+  const candidates = formats
+    .filter(
+      (f) =>
+        (f.format_note === 'storyboard' || f.protocol === 'mhtml') &&
+        f.width &&
+        f.height &&
+        f.rows &&
+        f.columns &&
+        Array.isArray(f.fragments) &&
+        f.fragments.length > 0,
+    )
+    .sort((a, b) => {
+      // Prefer crisp medium storyboard (~160px width) to balance clarity and bandwidth
+      const aDist = Math.abs((a.width || 0) - 160);
+      const bDist = Math.abs((b.width || 0) - 160);
+      return aDist - bDist;
+    });
+
+  const best = candidates[0];
+  if (!best || !best.fragments) return null;
+
+  const fragments: StoryboardFragment[] = best.fragments
+    .filter((fr) => typeof fr.url === 'string' && typeof fr.duration === 'number' && fr.duration > 0)
+    .map((fr) => ({ url: fr.url!, duration: fr.duration! }));
+
+  if (fragments.length === 0) return null;
+
+  return {
+    width: best.width!,
+    height: best.height!,
+    rows: best.rows!,
+    cols: best.columns!,
+    fragments,
+  };
+}
+
+function extractCuratedSubtitles(raw: RawYtDlpInfo): SubtitleTrack[] {
+  const tracks: SubtitleTrack[] = [];
+  const seenBaseLangs = new Set<string>();
+
+  const findVtt = (entries?: RawSubtitleEntry[]): RawSubtitleEntry | undefined => {
+    if (!Array.isArray(entries)) return undefined;
+    return entries.find((e) => e.ext === 'vtt' && e.url) || entries.find((e) => e.url);
+  };
+
+  const formatLabel = (lang: string, name: string | undefined, isAuto: boolean): string => {
+    const cleanLang = lang.replace(/-orig$/i, '').toUpperCase();
+    const base = name ? name.split('(')[0].trim() : cleanLang;
+    return isAuto ? `${base} (Oto)` : base;
+  };
+
+  // 1) Manual subtitles (highest quality)
+  const manual = raw.subtitles || {};
+  const manualKeys = Object.keys(manual).sort((a, b) => {
+    const ai = PRIORITY_SUB_LANGS.indexOf(a.toLowerCase());
+    const bi = PRIORITY_SUB_LANGS.indexOf(b.toLowerCase());
+    return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi);
+  });
+
+  for (const lang of manualKeys) {
+    if (tracks.length >= 10) break;
+    const entry = findVtt(manual[lang]);
+    if (!entry?.url) continue;
+    const baseKey = lang.toLowerCase().split('-')[0];
+    if (seenBaseLangs.has(baseKey)) continue;
+    seenBaseLangs.add(baseKey);
+    tracks.push({
+      lang,
+      label: formatLabel(lang, entry.name, false),
+      url: entry.url,
+      isAuto: false,
+    });
+  }
+
+  // 2) Curated auto-captions (original language + priority languages like TR/EN)
+  const auto = raw.automatic_captions || {};
+  const origKeys = Object.keys(auto).filter((k) => k.endsWith('-orig'));
+  const candidateAutoKeys = [...origKeys, ...PRIORITY_SUB_LANGS].filter((k) => k in auto);
+
+  for (const lang of candidateAutoKeys) {
+    if (tracks.length >= 10) break;
+    const baseKey = lang.toLowerCase().split('-')[0];
+    if (seenBaseLangs.has(baseKey)) continue;
+    const entry = findVtt(auto[lang]);
+    if (!entry?.url) continue;
+    seenBaseLangs.add(baseKey);
+    tracks.push({
+      lang,
+      label: formatLabel(lang, entry.name, true),
+      url: entry.url,
+      isAuto: true,
+    });
+  }
+
+  return tracks;
+}
+
 function extractHeightsAndSizes(
   formats: RawYtDlpFormat[],
   duration: number,
@@ -241,14 +360,12 @@ function extractHeightsAndSizes(
     ),
   ).sort((a, b) => b - a);
 
-  // Estimate best mp4a audio stream size (matching actual download format preference)
   const bestAudio = formats
     .filter((f) => f.vcodec === 'none' && f.acodec && f.acodec !== 'none')
     .sort((a, b) => {
       const aM4a = a.acodec?.startsWith('mp4a') ? 1 : 0;
       const bM4a = b.acodec?.startsWith('mp4a') ? 1 : 0;
       if (aM4a !== bM4a) return bM4a - aM4a;
-      // Prefer standard stereo (~128-160kbps) over huge 5.1 tracks when estimating
       const aAbr = a.abr || 128;
       const bAbr = b.abr || 128;
       const aStd = aAbr <= 192 ? 1 : 0;
@@ -259,7 +376,9 @@ function extractHeightsAndSizes(
   const audioBytes =
     bestAudio?.filesize ||
     bestAudio?.filesize_approx ||
-    (bestAudio?.abr && duration > 0 ? Math.round(((bestAudio.abr * 1000) / 8) * duration) : Math.round(16_000 * duration));
+    (bestAudio?.abr && duration > 0
+      ? Math.round(((bestAudio.abr * 1000) / 8) * duration)
+      : Math.round(16_000 * duration));
 
   const qualitySizes: Record<number, number> = {};
   for (const h of heights) {
@@ -289,10 +408,17 @@ function extractHeightsAndSizes(
   return { availableQualities: heights, qualitySizes };
 }
 
-function buildVideoInfo(raw: RawYtDlpInfo, fallbackUrl: string, previewUrl: string | null, formatsReady: boolean): VideoInfo {
+function buildVideoInfo(
+  raw: RawYtDlpInfo,
+  fallbackUrl: string,
+  previewUrl: string | null,
+  formatsReady: boolean,
+): VideoInfo {
   const formats = raw.formats || [];
   const duration = Math.max(1, Math.round(raw.duration || 0));
   const { availableQualities, qualitySizes } = extractHeightsAndSizes(formats, duration);
+  const storyboard = extractBestStoryboard(formats);
+  const subtitles = extractCuratedSubtitles(raw);
 
   const chapters: VideoChapter[] = (raw.chapters || [])
     .filter((c) => typeof c.start_time === 'number' && typeof c.end_time === 'number')
@@ -320,6 +446,8 @@ function buildVideoInfo(raw: RawYtDlpInfo, fallbackUrl: string, previewUrl: stri
     availableQualities,
     qualitySizes,
     chapters,
+    storyboard,
+    subtitles,
     formatsReady,
   };
 }
@@ -334,10 +462,6 @@ function selectDirectStreams(
     (f) => f.url && (f.protocol === 'https' || f.protocol === 'http'),
   );
 
-  // Pick best video stream matching quality cap:
-  // 1) Highest resolution within cap
-  // 2) Prefer DASH video-only streams (acodec === 'none') which have sidx seeking & no progressive throttle (4x faster!)
-  // 3) Prefer H.264 (avc1) for fastest FFmpeg decoding
   const videoCandidates = httpFormats
     .filter(
       (f) =>
@@ -358,7 +482,6 @@ function selectDirectStreams(
       return (b.fps || 30) - (a.fps || 30);
     });
 
-  // If no stream <= cap (e.g., video's minimum height > cap), pick lowest available video stream
   const chosenVideo =
     videoCandidates[0] ||
     httpFormats
@@ -366,7 +489,6 @@ function selectDirectStreams(
       .sort((a, b) => (a.height || 9999) - (b.height || 9999))[0] ||
     null;
 
-  // Pick best audio stream (preferring m4a / mp4a AAC)
   const audioCandidates = httpFormats
     .filter((f) => f.vcodec === 'none' && f.acodec && f.acodec !== 'none')
     .sort((a, b) => {
@@ -379,6 +501,37 @@ function selectDirectStreams(
   const chosenAudio = audioCandidates[0] || (chosenVideo?.acodec !== 'none' ? chosenVideo : null);
 
   return { video: chosenVideo, audio: chosenAudio };
+}
+
+/**
+ * Downloads lightweight JPEG cover art (~15 KB) for MP3 ID3 album cover embedding.
+ */
+async function downloadCoverJpeg(videoId: string, jobId: string): Promise<string | null> {
+  try {
+    const url = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const arr = Buffer.from(await res.arrayBuffer());
+    if (arr.length < 1000) return null;
+    const out = path.join(os.tmpdir(), `cutbeam-cover-${jobId}.jpg`);
+    fs.writeFileSync(out, arr);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function getCookieArgs(cookieBrowser?: CookieBrowser): string[] {
+  if (!cookieBrowser || cookieBrowser === 'none') return [];
+  return ['--cookies-from-browser', cookieBrowser];
+}
+
+function computeDiscordVideoBitrateKbps(clipDuration: number, mute: boolean): number {
+  // Keep final MP4 safely under 9.5 MB (Discord 10 MB limit)
+  const targetTotalKB = 9.2 * 1024;
+  const totalKbps = (targetTotalKB * 8) / Math.max(1, clipDuration);
+  const audioKbps = mute ? 0 : 96;
+  return Math.max(180, Math.min(4500, Math.floor(totalKbps - audioKbps)));
 }
 
 class ClipEngine {
@@ -406,18 +559,38 @@ class ClipEngine {
     return entry;
   }
 
-  private async runYtDlpJson(ytdlpPath: string, url: string, extraArgs: string[]): Promise<RawYtDlpInfo> {
+  private async runYtDlpJson(
+    ytdlpPath: string,
+    url: string,
+    extraArgs: string[],
+    cookieBrowser?: CookieBrowser,
+  ): Promise<RawYtDlpInfo> {
     const jsArgs = binManager.getJsRuntimeArgs();
-    const args = [
+    const cookieArgs = getCookieArgs(cookieBrowser);
+
+    const buildArgs = (withCookies: boolean) => [
       '--dump-single-json',
       '--no-warnings',
       '--no-playlist',
       '--skip-download',
       ...jsArgs,
+      ...(withCookies ? cookieArgs : []),
       ...extraArgs,
       url,
     ];
-    const { stdout } = await runCommandWithOutput(ytdlpPath, args);
+
+    let stdout: string;
+    try {
+      ({ stdout } = await runCommandWithOutput(ytdlpPath, buildArgs(cookieArgs.length > 0)));
+    } catch (err) {
+      // If browser cookie DB is locked (common on Chrome/Edge while open), gracefully retry without cookies
+      if (cookieArgs.length > 0) {
+        ({ stdout } = await runCommandWithOutput(ytdlpPath, buildArgs(false)));
+      } else {
+        throw err;
+      }
+    }
+
     const jsonLine = stdout.split(/\r?\n/).find((line) => line.trim().startsWith('{'));
     if (!jsonLine) {
       throw new Error('Could not parse video metadata from YouTube.');
@@ -427,12 +600,12 @@ class ClipEngine {
 
   /**
    * Two-phase parallel ultra-fast video load:
-   * Launches Phase 1 (android_vr, ~3.5s) and Phase 2 (default,-tv with JS solver, ~7s) IN PARALLEL!
-   * - Studio opens immediately (~3.5s) with title, duration, thumbnail & timeline.
-   * - ~3.5s later, Phase 2 delivers the playable 200 OK preview stream + all resolutions (2160p..144p) + direct DASH URLs.
+   * Phase 1 (android_vr, ~3.5s) opens Studio immediately with title, duration, thumbnail & chapters.
+   * Phase 2 (default,-tv, ~7s running concurrently) hydrates playable preview, qualities, storyboards & subtitles.
    */
   async fetchVideoInfo(
     url: string,
+    cookieBrowser: CookieBrowser = 'none',
     onFormatsReady?: (update: VideoFormatsUpdate) => void,
   ): Promise<VideoInfo> {
     const maybeId = extractVideoIdFromUrl(url);
@@ -446,29 +619,32 @@ class ClipEngine {
     const ytdlpPath = await binManager.ensureYtDlp();
     await streamProxy.start();
 
-    // Launch BOTH fast metadata and full playable stream extraction concurrently at t=0
-    const fullPromise = this.runYtDlpJson(ytdlpPath, url, [
-      '--extractor-args',
-      'youtube:player_client=default,-tv;skip=translated_subs,hls',
-    ]);
+    const fullPromise = this.runYtDlpJson(
+      ytdlpPath,
+      url,
+      ['--extractor-args', 'youtube:player_client=default,-tv;skip=translated_subs,hls'],
+      cookieBrowser,
+    );
 
-    const fastPromise = this.runYtDlpJson(ytdlpPath, url, [
-      '--extractor-args',
-      'youtube:player_client=android_vr;skip=translated_subs',
-    ]).catch(() => null);
+    // When cookies are enabled (e.g., age-restricted / member video), use full client directly
+    const fastPromise =
+      cookieBrowser === 'none'
+        ? this.runYtDlpJson(ytdlpPath, url, [
+            '--extractor-args',
+            'youtube:player_client=android_vr;skip=translated_subs',
+          ]).catch(() => null)
+        : Promise.resolve(null);
 
-    // Wait for fast metadata (or full if fast fails)
     const fastRaw = await fastPromise;
 
     if (fastRaw && fastRaw.id) {
-      // Do NOT use android_vr stream URLs for <video> preview (they return 403 without n-sig);
-      // fullPromise (already running in parallel!) delivers the valid 200 OK stream seconds later.
       const fastInfo = buildVideoInfo(fastRaw, url, null, false);
       const cacheEntry: CachedVideoStreams = {
         videoId: fastInfo.id,
         fetchedAt: Date.now(),
         info: fastInfo,
         formats: fastRaw.formats || [],
+        subtitles: fastInfo.subtitles,
         formatsReady: false,
         hydrationPromise: null,
       };
@@ -480,6 +656,8 @@ class ClipEngine {
             fullFormats,
             fastInfo.duration,
           );
+          const storyboard = extractBestStoryboard(fullFormats) || cacheEntry.info.storyboard;
+          const subtitles = extractCuratedSubtitles(fullRaw);
 
           const fullProg = pickBestProgressive(fullFormats);
           const upgradedPreview = fullProg?.url
@@ -502,6 +680,7 @@ class ClipEngine {
               : cacheEntry.info.chapters;
 
           cacheEntry.formats = fullFormats;
+          cacheEntry.subtitles = subtitles;
           cacheEntry.fetchedAt = Date.now();
           cacheEntry.formatsReady = true;
           cacheEntry.info = {
@@ -510,6 +689,8 @@ class ClipEngine {
             availableQualities,
             qualitySizes,
             chapters,
+            storyboard,
+            subtitles,
             formatsReady: true,
           };
 
@@ -519,6 +700,8 @@ class ClipEngine {
             qualitySizes,
             previewUrl: upgradedPreview,
             chapters,
+            storyboard,
+            subtitles,
             formatsReady: true,
           });
         })
@@ -538,7 +721,6 @@ class ClipEngine {
       return fastInfo;
     }
 
-    // Fallback: await the already-started fullPromise directly
     const fullRaw = await fullPromise;
     const prog = pickBestProgressive(fullRaw.formats || []);
     const previewUrl = prog?.url
@@ -555,6 +737,7 @@ class ClipEngine {
       fetchedAt: Date.now(),
       info,
       formats: fullRaw.formats || [],
+      subtitles: info.subtitles,
       formatsReady: true,
       hydrationPromise: null,
     });
@@ -579,23 +762,22 @@ class ClipEngine {
     return true;
   }
 
-  /**
-   * Fast direct-FFmpeg section clipper using cached YouTube stream URLs.
-   * Skips spawning yt-dlp completely -> cuts clips in ~3–7s instead of ~25s!
-   */
   private async tryFastDirectClip(
+    jobId: string,
     req: ClipRequest,
     start: number,
+    end: number,
     clipDuration: number,
     finalPath: string,
     ffmpegPath: string,
+    srtPath: string | null,
+    coverPath: string | null,
     jobState: { child: ChildProcess | null; cancelled: boolean; tempFiles: string[] },
     emit: (p: Omit<ClipProgress, 'jobId'>) => void,
   ): Promise<boolean> {
     const cached = this.getValidCache(req.videoId);
     if (!cached) return false;
 
-    // Wait for background hydration if still finishing (already mostly done)
     if (!cached.formatsReady && cached.hydrationPromise) {
       emit({ stage: 'preparing', percent: 12 });
       await cached.hydrationPromise;
@@ -603,9 +785,10 @@ class ClipEngine {
     }
 
     const { video, audio } = selectDirectStreams(cached.formats, req.quality);
+    const muted = Boolean(req.mute);
     if (req.format === 'mp3' && !audio?.url) return false;
     if (req.format === 'gif' && !video?.url) return false;
-    if (req.format === 'mp4' && (!video?.url || !audio?.url)) return false;
+    if (req.format === 'mp4' && (!video?.url || (!muted && !audio?.url))) return false;
 
     const defaultUA =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -632,31 +815,73 @@ class ClipEngine {
     const ffArgs: string[] = ['-y'];
 
     if (req.format === 'mp3') {
-      ffArgs.push(
-        ...makeInputArgs(audioUA, audio!.url!),
-        '-vn',
-        '-c:a',
-        'libmp3lame',
-        '-b:a',
-        '192k',
-        finalPath,
-      );
+      ffArgs.push(...makeInputArgs(audioUA, audio!.url!));
+      if (coverPath && fs.existsSync(coverPath)) {
+        ffArgs.push(
+          '-i',
+          coverPath,
+          '-map',
+          '0:a:0',
+          '-map',
+          '1:v:0',
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          '192k',
+          '-c:v',
+          'mjpeg',
+          '-id3v2_version',
+          '3',
+          '-metadata',
+          `title=${req.customFileName || req.title}`,
+          '-metadata',
+          `artist=${req.channel || 'YouTube'}`,
+          '-metadata:s:v',
+          'title=Album cover',
+          '-metadata:s:v',
+          'comment=Cover (front)',
+          finalPath,
+        );
+      } else {
+        ffArgs.push(
+          '-vn',
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          '192k',
+          '-id3v2_version',
+          '3',
+          '-metadata',
+          `title=${req.customFileName || req.title}`,
+          '-metadata',
+          `artist=${req.channel || 'YouTube'}`,
+          finalPath,
+        );
+      }
     } else if (req.format === 'gif') {
-      const cropFilter =
-        req.aspect === 'vertical' ? 'crop=ih*9/16:ih:(iw-ih*9/16)/2:0,' : '';
+      const filters: string[] = [];
+      if (req.aspect === 'vertical') {
+        filters.push('crop=ih*9/16:ih:(iw-ih*9/16)/2:0');
+      }
       const width = req.aspect === 'vertical' ? 420 : 540;
+      filters.push(`fps=15`, `scale=${width}:-1:flags=lanczos`);
+      if (srtPath) {
+        filters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
+      }
       ffArgs.push(
         ...makeInputArgs(videoUA, video!.url!),
         '-an',
         '-vf',
-        `${cropFilter}fps=15,scale=${width}:-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3`,
+        `${filters.join(',')},split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3`,
         '-loop',
         '0',
         finalPath,
       );
     } else {
-      const sameStream = video!.url === audio!.url;
-      if (sameStream) {
+      if (muted) {
+        // Mute skips downloading audio completely — faster & saves bandwidth!
+        ffArgs.push(...makeInputArgs(videoUA, video!.url!), '-map', '0:v:0', '-an');
+      } else if (video!.url === audio!.url) {
         ffArgs.push(...makeInputArgs(videoUA, video!.url!));
       } else {
         ffArgs.push(
@@ -669,32 +894,48 @@ class ClipEngine {
         );
       }
 
+      const vFilters: string[] = [];
       if (req.aspect === 'vertical') {
         const targetH = Math.min(1920, Math.max(480, (video!.height || 720) >= 720 ? 1920 : 1280));
         const targetW = Math.round((targetH * 9) / 16 / 2) * 2;
-        ffArgs.push(
-          '-vf',
+        vFilters.push(
           `crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
         );
       }
+      if (srtPath) {
+        vFilters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
+      }
+      if (vFilters.length > 0) {
+        ffArgs.push('-vf', vFilters.join(','));
+      }
 
-      ffArgs.push(
-        '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '23',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-movflags',
-        '+faststart',
-        finalPath,
-      );
+      if (req.discordCompress) {
+        const targetKbps = computeDiscordVideoBitrateKbps(clipDuration, muted);
+        ffArgs.push(
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-b:v',
+          `${targetKbps}k`,
+          '-maxrate',
+          `${Math.round(targetKbps * 1.15)}k`,
+          '-bufsize',
+          `${Math.round(targetKbps * 2)}k`,
+          '-pix_fmt',
+          'yuv420p',
+        );
+        if (!muted) {
+          ffArgs.push('-c:a', 'aac', '-b:a', '96k');
+        }
+      } else {
+        ffArgs.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p');
+        if (!muted) {
+          ffArgs.push('-c:a', 'aac', '-b:a', '128k');
+        }
+      }
+
+      ffArgs.push('-movflags', '+faststart', finalPath);
     }
 
     emit({ stage: 'downloading', percent: 18 });
@@ -726,7 +967,6 @@ class ClipEngine {
       return false;
     } catch (err) {
       if (jobState.cancelled) throw new Error('CANCELLED');
-      // Clean partial output before falling back to yt-dlp
       try {
         if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
       } catch {
@@ -741,6 +981,7 @@ class ClipEngine {
     jobId: string,
     req: ClipRequest,
     defaultOutputDir: string,
+    cookieBrowser: CookieBrowser,
     onProgress: (p: ClipProgress) => void,
   ): Promise<ClipRecord> {
     const start = Math.max(0, Number(req.startTime));
@@ -765,19 +1006,50 @@ class ClipEngine {
 
       const ffmpegPath = binManager.getFfmpegPath();
       const outDir = req.outputDir || defaultOutputDir;
-      const safeTitle = sanitizeFileName(req.title);
-      const timeTag = `${formatClock(start)}_${formatClock(end)}`;
-      const aspectSuffix = req.format !== 'mp3' && req.aspect === 'vertical' ? ' [9x16]' : '';
-      const baseName = `${safeTitle} [${timeTag}]${aspectSuffix}`;
-      const finalPath = getUniqueOutputPath(outDir, baseName, req.format);
+      const customClean = req.customFileName?.trim();
+      const safeBase = customClean
+        ? sanitizeFileName(customClean)
+        : `${sanitizeFileName(req.title)} [${formatClock(start)}_${formatClock(end)}]${
+            req.format !== 'mp3' && req.aspect === 'vertical' ? ' [9x16]' : ''
+          }`;
+      const finalPath = getUniqueOutputPath(outDir, safeBase, req.format);
+
+      // Prepare optional burned-in subtitles (.srt) from cached track URL (~5 KB fetch)
+      let srtPath: string | null = null;
+      if (req.format !== 'mp3' && req.subtitleLang) {
+        const cached = this.getValidCache(req.videoId);
+        if (cached && !cached.formatsReady && cached.hydrationPromise) {
+          await cached.hydrationPromise;
+        }
+        const subTrack = cached?.subtitles.find((s) => s.lang === req.subtitleLang);
+        if (subTrack?.url) {
+          try {
+            srtPath = await prepareClipSubtitlesSrt(subTrack.url, start, end, jobId);
+            if (srtPath) jobState.tempFiles.push(srtPath);
+          } catch (subErr) {
+            console.warn('[clipEngine] Subtitle prep skipped:', subErr);
+          }
+        }
+      }
+
+      // Prepare optional MP3 album cover art (~15 KB JPEG)
+      let coverPath: string | null = null;
+      if (req.format === 'mp3' && req.videoId) {
+        coverPath = await downloadCoverJpeg(req.videoId, jobId);
+        if (coverPath) jobState.tempFiles.push(coverPath);
+      }
 
       // 1) Try ultra-fast direct FFmpeg stream-seek clipping first!
       const fastOk = await this.tryFastDirectClip(
+        jobId,
         req,
         start,
+        end,
         clipDuration,
         finalPath,
         ffmpegPath,
+        srtPath,
+        coverPath,
         jobState,
         emit,
       );
@@ -786,17 +1058,28 @@ class ClipEngine {
         // 2) Bulletproof yt-dlp --download-sections fallback
         const ytdlpPath = await binManager.ensureYtDlp();
         const jsArgs = binManager.getJsRuntimeArgs();
+        const cookieArgs = getCookieArgs(cookieBrowser);
         if (jobState.cancelled) throw new Error('CANCELLED');
 
         const sectionSpec = `*${formatYtDlpSectionTime(start)}-${formatYtDlpSectionTime(end)}`;
         const needsPostFfmpeg =
-          req.format === 'gif' || (req.format === 'mp4' && req.aspect === 'vertical');
-        const tempRawMp4 = path.join(outDir, `.cutbeam-tmp-${jobId}.mp4`);
+          req.format === 'gif' ||
+          (req.format === 'mp4' &&
+            (req.aspect === 'vertical' ||
+              Boolean(req.mute) ||
+              Boolean(req.discordCompress) ||
+              Boolean(srtPath))) ||
+          (req.format === 'mp3' && Boolean(coverPath));
+
+        const tempRaw = path.join(
+          outDir,
+          `.cutbeam-tmp-${jobId}.${req.format === 'mp3' ? 'mp3' : 'mp4'}`,
+        );
         if (needsPostFfmpeg) {
-          jobState.tempFiles.push(tempRawMp4);
+          jobState.tempFiles.push(tempRaw);
         }
 
-        const ytdlpTarget = needsPostFfmpeg ? tempRawMp4 : finalPath;
+        const ytdlpTarget = needsPostFfmpeg ? tempRaw : finalPath;
         const ytdlpArgs: string[] = [
           '--no-warnings',
           '--no-playlist',
@@ -807,6 +1090,7 @@ class ClipEngine {
           sectionSpec,
           '--force-keyframes-at-cuts',
           ...jsArgs,
+          ...cookieArgs,
         ];
 
         if (req.format === 'mp3') {
@@ -819,7 +1103,7 @@ class ClipEngine {
             '--audio-quality',
             '192K',
             '-o',
-            finalPath,
+            ytdlpTarget,
             req.url,
           );
         } else {
@@ -849,10 +1133,9 @@ class ClipEngine {
             const rawPct = Math.min(100, Math.max(0, Number(pctMatch[1])));
             const speedMatch = line.match(/at\s+([^\s]+)\s+/);
             const etaMatch = line.match(/ETA\s+([^\s]+)/);
-            const mapped = Math.round(15 + (rawPct / 100) * (dlCeiling - 17));
             emit({
               stage: 'downloading',
-              percent: Math.min(dlCeiling, mapped),
+              percent: Math.min(dlCeiling, Math.round(15 + (rawPct / 100) * (dlCeiling - 17))),
               speed: speedMatch?.[1],
               eta: etaMatch?.[1],
             });
@@ -860,10 +1143,9 @@ class ClipEngine {
           }
           const ffSec = parseFfmpegTimeToSeconds(line);
           if (ffSec !== null && clipDuration > 0) {
-            const ratio = Math.min(1, ffSec / clipDuration);
             emit({
               stage: 'downloading',
-              percent: Math.min(dlCeiling, Math.round(15 + ratio * (dlCeiling - 17))),
+              percent: Math.min(dlCeiling, Math.round(15 + Math.min(1, ffSec / clipDuration) * (dlCeiling - 17))),
             });
           }
         };
@@ -876,38 +1158,81 @@ class ClipEngine {
 
         if (needsPostFfmpeg) {
           emit({ stage: 'processing', percent: 62 });
-          const ffArgs: string[] = ['-y', '-i', tempRawMp4];
-          if (req.format === 'gif') {
-            const cropFilter =
-              req.aspect === 'vertical' ? 'crop=ih*9/16:ih:(iw-ih*9/16)/2:0,' : '';
+          const ffArgs: string[] = ['-y', '-i', tempRaw];
+
+          if (req.format === 'mp3' && coverPath) {
+            ffArgs.push(
+              '-i',
+              coverPath,
+              '-map',
+              '0:a:0',
+              '-map',
+              '1:v:0',
+              '-c:a',
+              'copy',
+              '-c:v',
+              'mjpeg',
+              '-id3v2_version',
+              '3',
+              '-metadata',
+              `title=${req.customFileName || req.title}`,
+              '-metadata',
+              `artist=${req.channel || 'YouTube'}`,
+              '-metadata:s:v',
+              'title=Album cover',
+              '-metadata:s:v',
+              'comment=Cover (front)',
+              finalPath,
+            );
+          } else if (req.format === 'gif') {
+            const filters: string[] = [];
+            if (req.aspect === 'vertical') filters.push('crop=ih*9/16:ih:(iw-ih*9/16)/2:0');
             const width = req.aspect === 'vertical' ? 420 : 540;
+            filters.push('fps=15', `scale=${width}:-1:flags=lanczos`);
+            if (srtPath) filters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
             ffArgs.push(
               '-vf',
-              `${cropFilter}fps=15,scale=${width}:-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3`,
+              `${filters.join(',')},split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3`,
               '-loop',
               '0',
               finalPath,
             );
           } else {
-            ffArgs.push(
-              '-vf',
-              'crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1',
-              '-c:v',
-              'libx264',
-              '-preset',
-              'veryfast',
-              '-crf',
-              '23',
-              '-pix_fmt',
-              'yuv420p',
-              '-c:a',
-              'aac',
-              '-b:a',
-              '128k',
-              '-movflags',
-              '+faststart',
-              finalPath,
-            );
+            const vFilters: string[] = [];
+            if (req.aspect === 'vertical') {
+              vFilters.push(
+                'crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1',
+              );
+            }
+            if (srtPath) vFilters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
+            if (vFilters.length > 0) ffArgs.push('-vf', vFilters.join(','));
+
+            if (req.discordCompress) {
+              const targetKbps = computeDiscordVideoBitrateKbps(clipDuration, Boolean(req.mute));
+              ffArgs.push(
+                '-c:v',
+                'libx264',
+                '-preset',
+                'veryfast',
+                '-b:v',
+                `${targetKbps}k`,
+                '-maxrate',
+                `${Math.round(targetKbps * 1.15)}k`,
+                '-bufsize',
+                `${Math.round(targetKbps * 2)}k`,
+                '-pix_fmt',
+                'yuv420p',
+              );
+            } else {
+              ffArgs.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p');
+            }
+
+            if (req.mute) {
+              ffArgs.push('-an');
+            } else {
+              ffArgs.push('-c:a', 'aac', '-b:a', req.discordCompress ? '96k' : '128k');
+            }
+            ffArgs.push('-movflags', '+faststart', finalPath);
           }
 
           await runCommandWithOutput(
@@ -943,7 +1268,7 @@ class ClipEngine {
         sizeBytes: stat.size,
         duration: Number(clipDuration.toFixed(1)),
         format: req.format,
-        title: req.title,
+        title: req.customFileName?.trim() || req.title,
         videoId: req.videoId,
         thumbnail: req.thumbnail,
         startTime: start,
@@ -974,12 +1299,12 @@ class ClipEngine {
   }
 
   /**
-   * Full Video Download (no re-encoding, concurrent fragments, fast stream-copy mux).
-   * Supports all qualities (Max, 1080p, 720p, 480p, 360p, 240p, 144p) and MP3 audio.
+   * Full Video Download (stream copy, concurrent fragments, optional MP3 cover embedding).
    */
   async downloadFullVideo(
     jobId: string,
     req: FullVideoRequest,
+    cookieBrowser: CookieBrowser,
     onProgress: (p: ClipProgress) => void,
   ): Promise<ClipRecord> {
     const jobState = {
@@ -1000,16 +1325,14 @@ class ClipEngine {
       const ytdlpPath = await binManager.ensureYtDlp();
       const ffmpegPath = binManager.getFfmpegPath();
       const jsArgs = binManager.getJsRuntimeArgs();
+      const cookieArgs = getCookieArgs(cookieBrowser);
 
       if (jobState.cancelled) throw new Error('CANCELLED');
 
-      const safeTitle = sanitizeFileName(req.title);
+      const customClean = req.customFileName?.trim();
+      const safeTitle = sanitizeFileName(customClean || req.title);
       const qualTag =
-        req.format === 'mp3'
-          ? ''
-          : req.quality === 'best'
-            ? ''
-            : ` [${req.quality}p]`;
+        customClean || req.format === 'mp3' || req.quality === 'best' ? '' : ` [${req.quality}p]`;
       const finalPath = getUniqueOutputPath(req.outputDir, `${safeTitle}${qualTag}`, req.format);
 
       const ytdlpArgs: string[] = [
@@ -1021,9 +1344,16 @@ class ClipEngine {
         '--ffmpeg-location',
         ffmpegPath,
         ...jsArgs,
+        ...cookieArgs,
       ];
 
+      let coverPath: string | null = null;
+      const tempMp3 = path.join(req.outputDir, `.cutbeam-full-${jobId}.mp3`);
       if (req.format === 'mp3') {
+        coverPath = await downloadCoverJpeg(req.videoId, jobId);
+        if (coverPath) {
+          jobState.tempFiles.push(coverPath, tempMp3);
+        }
         ytdlpArgs.push(
           '-f',
           'bestaudio/best',
@@ -1033,7 +1363,7 @@ class ClipEngine {
           '--audio-quality',
           '192K',
           '-o',
-          finalPath,
+          coverPath ? tempMp3 : finalPath,
           req.url,
         );
       } else {
@@ -1042,20 +1372,11 @@ class ClipEngine {
           ? `bestvideo[height<=${heightCap}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[height<=${heightCap}]+bestaudio/best[height<=${heightCap}]/best`
           : `bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo+bestaudio/best`;
 
-        ytdlpArgs.push(
-          '-f',
-          formatExpr,
-          '--merge-output-format',
-          'mp4',
-          '-o',
-          finalPath,
-          req.url,
-        );
+        ytdlpArgs.push('-f', formatExpr, '--merge-output-format', 'mp4', '-o', finalPath, req.url);
       }
 
       emit({ stage: 'downloading', percent: 6 });
 
-      // Track 2 streams (video + audio) smoothly so progress doesn't jump backwards jarringly
       let streamIndex = 0;
       let lastRawPct = 0;
 
@@ -1070,10 +1391,9 @@ class ClipEngine {
           const speedMatch = line.match(/at\s+([^\s]+)\s+/);
           const etaMatch = line.match(/ETA\s+([^\s]+)/);
 
-          // Weight video stream ~80%, audio stream ~15%, merge ~5%
           const weighted =
             req.format === 'mp3'
-              ? Math.round(6 + rawPct * 0.86)
+              ? Math.round(6 + rawPct * 0.84)
               : streamIndex === 0
                 ? Math.round(6 + rawPct * 0.76)
                 : Math.round(82 + rawPct * 0.13);
@@ -1088,7 +1408,7 @@ class ClipEngine {
         }
 
         if (line.includes('[Merger]') || line.includes('[ExtractAudio]')) {
-          emit({ stage: 'processing', percent: 96 });
+          emit({ stage: 'processing', percent: 95 });
         }
       };
 
@@ -1097,6 +1417,45 @@ class ClipEngine {
       });
 
       if (jobState.cancelled) throw new Error('CANCELLED');
+
+      if (req.format === 'mp3' && coverPath && fs.existsSync(tempMp3)) {
+        emit({ stage: 'processing', percent: 96 });
+        await runCommandWithOutput(
+          ffmpegPath,
+          [
+            '-y',
+            '-i',
+            tempMp3,
+            '-i',
+            coverPath,
+            '-map',
+            '0:a:0',
+            '-map',
+            '1:v:0',
+            '-c:a',
+            'copy',
+            '-c:v',
+            'mjpeg',
+            '-id3v2_version',
+            '3',
+            '-metadata',
+            `title=${customClean || req.title}`,
+            '-metadata',
+            `artist=${req.channel || 'YouTube'}`,
+            '-metadata:s:v',
+            'title=Album cover',
+            '-metadata:s:v',
+            'comment=Cover (front)',
+            finalPath,
+          ],
+          undefined,
+          undefined,
+          (child) => {
+            jobState.child = child;
+          },
+        );
+      }
+
       if (!fs.existsSync(finalPath)) {
         throw new Error('Video file was not created.');
       }
@@ -1109,7 +1468,7 @@ class ClipEngine {
         sizeBytes: stat.size,
         duration: req.duration,
         format: req.format,
-        title: req.title,
+        title: customClean || req.title,
         videoId: req.videoId,
         thumbnail: req.thumbnail,
         startTime: 0,
@@ -1129,6 +1488,13 @@ class ClipEngine {
       onProgress({ jobId, stage: 'error', percent: 0, message });
       throw err;
     } finally {
+      for (const f of jobState.tempFiles) {
+        try {
+          if (fs.existsSync(f)) fs.unlinkSync(f);
+        } catch {
+          // ignore
+        }
+      }
       this.activeJobs.delete(jobId);
     }
   }

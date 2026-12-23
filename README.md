@@ -30,18 +30,18 @@
 
 ## Features / Özellikler
 
-- **Zero-Clutter Design** — Paste a YouTube link, pick start & end times, click Download or Share. Nothing gets in your way.
+- **Zero-Clutter Design & Drag-and-Drop** — Paste or drag-and-drop any YouTube link straight into the window, pick start & end times, and click Download or Share.
 - **Instant Clipboard Detection** — Automatically detects YouTube links in your clipboard for 1-click loading.
-- **Ad-Free Live Preview** — Local loopback HTTP Range proxy streams video natively inside the app for smooth scrubbing and loop playback of your exact selection.
-- **Precision Range Timeline & Manual Typing** — Drag start/end handles, slide the entire window, type `MM:SS` / `HH:MM:SS` directly (with smart auto-range shifting), nudge `±1s`, or snap to YouTube chapter markers.
-- **All Resolutions + Live File Size Estimate** — Export clips as **MP4** (`Max`, `1080p`, `720p`, `480p`, `360p`, `240p`, `144p`), **MP3** audio, or **GIF**, with an optional **9:16 Vertical** Shorts/Reels crop mode and live pre-download size estimate (`KB` / `MB` / `GB`).
+- **Ad-Free Live Preview & Hover Thumbnails** — Local loopback HTTP Range proxy streams video natively inside the app, and hovering the timeline reveals YouTube-style frame preview cards.
+- **Precision Range Timeline & Presets** — Drag start/end handles, slide the entire window, type `MM:SS` / `HH:MM:SS` directly (with smart auto-range shifting), snap to `15s` / `30s` / `60s` presets, nudge `±1s`, or double-click chapter markers.
+- **All Resolutions, Live Size Estimate & Power Tools** — Export clips as **MP4** (`Max`, `1080p`, `720p`, `480p`, `360p`, `240p`, `144p`), **MP3** (with embedded YouTube album cover & ID3 tags), or **GIF**, with optional **9:16 Vertical** crop, **Mute**, **Discord `<10 MB`** smart compression, **CC Burn-in Subtitles**, inline **custom file naming**, and live pre-download size estimates (`KB` / `MB` / `GB`).
 - **Full Video Download Mode** — Switch to **Full Video** (`Tam Video`) to download entire videos (`MP4` / `MP3`) in any resolution (`Max` down to `144p`) to a remembered folder.
 - **1-Click Watch-Page Share & Upload**:
   - **Create Watch Link** — Uploads clips to a clean watchable video player page (**Videy** default, **Gofile** fallback, or optional Litterbox/Catbox) and copies the watch URL to your clipboard, with 1-click Watch, WhatsApp, Telegram, and X buttons.
   - **Copy File to Clipboard** — Places the rendered file directly onto your OS clipboard so you can press `Ctrl+V` straight into Discord, WhatsApp Desktop, Telegram, or Slack.
   - **Discord Webhook** — Send clips straight to your Discord channel (auto-switches to a watch link if larger than Discord's direct upload limit).
   - **Timestamped YouTube Link** — Instantly copy `youtu.be/ID?t=XX` without rendering.
-- **Fast Direct-FFmpeg Engine & Zero Setup** — Bundles `ffmpeg-static`, auto-manages official `yt-dlp` updates, and cuts clips directly from cached DASH streams for rapid exports.
+- **Zero Setup, Browser Cookies & Auto-Update Check** — Bundles `ffmpeg-static`, auto-manages `yt-dlp`, supports optional browser cookies (`Chrome` / `Edge` / `Firefox` / `Brave` / `Opera`) for restricted videos, and checks GitHub Releases silently for updates.
 - **Bilingual UI** — Instant `TR / EN` language switch in the top bar.
 
 <p align="center">

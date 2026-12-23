@@ -15,6 +15,7 @@ import { clipEngine } from './services/clipEngine';
 import { copyFileToClipboard, uploadAndShareClip } from './services/shareService';
 import { appStore } from './services/store';
 import { streamProxy } from './services/streamProxy';
+import { checkForAppUpdate, getCutbeamVersion } from './services/updateService';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -28,10 +29,10 @@ function getIconPath(): string | undefined {
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1040,
-    height: 750,
-    minWidth: 800,
-    minHeight: 610,
+    width: 1060,
+    height: 760,
+    minWidth: 820,
+    minHeight: 620,
     backgroundColor: '#09090b',
     frame: false,
     titleBarStyle: 'hidden',
@@ -93,6 +94,10 @@ function registerIpcHandlers(): void {
     return mainWindow?.isMaximized() ?? false;
   });
 
+  // App info & lightweight GitHub update checker (~2 KB)
+  ipcMain.handle('app:version', () => getCutbeamVersion());
+  ipcMain.handle('app:check-update', () => checkForAppUpdate());
+
   // Engine management
   ipcMain.handle('engine:status', async () => {
     return binManager.getStatus();
@@ -107,9 +112,10 @@ function registerIpcHandlers(): void {
     mainWindow?.webContents.send('engine:status-changed', status);
   });
 
-  // Video inspection (fast phase 1 + background phase 2 hydration)
+  // Video inspection (fast phase 1 + parallel phase 2 hydration)
   ipcMain.handle('video:fetch', async (_e, url: string) => {
-    return clipEngine.fetchVideoInfo(url, (update: VideoFormatsUpdate) => {
+    const settings = appStore.getSettings();
+    return clipEngine.fetchVideoInfo(url, settings.cookieBrowser, (update: VideoFormatsUpdate) => {
       mainWindow?.webContents.send('video:formats-ready', update);
     });
   });
@@ -123,6 +129,7 @@ function registerIpcHandlers(): void {
       jobId,
       req,
       settings.outputDir,
+      settings.cookieBrowser,
       (progress: ClipProgress) => {
         mainWindow?.webContents.send('clip:progress', progress);
       },
@@ -145,6 +152,7 @@ function registerIpcHandlers(): void {
     const record = await clipEngine.downloadFullVideo(
       jobId,
       req,
+      settings.cookieBrowser,
       (progress: ClipProgress) => {
         mainWindow?.webContents.send('clip:progress', progress);
       },
@@ -268,6 +276,17 @@ app.whenReady().then(async () => {
   binManager.ensureYtDlp().catch((err) => {
     console.warn('[binManager] Background yt-dlp init failed:', err);
   });
+
+  // Lightweight silent GitHub Release check (~2 KB) 2.5s after launch
+  setTimeout(() => {
+    checkForAppUpdate()
+      .then((info) => {
+        if (info.hasUpdate) {
+          mainWindow?.webContents.send('app:update-available', info);
+        }
+      })
+      .catch(() => {});
+  }, 2500);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

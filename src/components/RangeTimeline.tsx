@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Crosshair, Minus, Play, Plus, Repeat } from 'lucide-react';
-import type { VideoChapter } from '../../electron/types';
+import type { VideoChapter, VideoStoryboard } from '../../electron/types';
 import type { Translations } from '../i18n/translations';
 import {
   formatDurationShort,
@@ -17,6 +17,7 @@ interface RangeTimelineProps {
   endTime: number;
   loopSelection: boolean;
   chapters: VideoChapter[];
+  storyboard: VideoStoryboard | null;
   onChangeRange: (start: number, end: number) => void;
   onSeek: (time: number) => void;
   onPreviewClip: () => void;
@@ -24,6 +25,44 @@ interface RangeTimelineProps {
 }
 
 type DragMode = 'start' | 'end' | 'move' | 'seek' | null;
+
+const PREVIEW_W = 152;
+const PREVIEW_H = 86;
+
+function computeStoryboardSprite(
+  storyboard: VideoStoryboard | null,
+  timeSeconds: number,
+): { url: string; bgSize: string; bgPos: string } | null {
+  if (!storyboard || storyboard.fragments.length === 0) return null;
+  const { rows, cols, fragments } = storyboard;
+  if (rows <= 0 || cols <= 0) return null;
+
+  let elapsed = 0;
+  let chosen = fragments[fragments.length - 1];
+  let fragStart = 0;
+
+  for (const frag of fragments) {
+    if (timeSeconds < elapsed + frag.duration) {
+      chosen = frag;
+      fragStart = elapsed;
+      break;
+    }
+    elapsed += frag.duration;
+    fragStart = elapsed - frag.duration;
+  }
+
+  const localRatio = Math.min(0.999, Math.max(0, (timeSeconds - fragStart) / chosen.duration));
+  const totalFrames = rows * cols;
+  const frameIdx = Math.min(totalFrames - 1, Math.floor(localRatio * totalFrames));
+  const col = frameIdx % cols;
+  const row = Math.floor(frameIdx / cols);
+
+  return {
+    url: chosen.url,
+    bgSize: `${cols * PREVIEW_W}px ${rows * PREVIEW_H}px`,
+    bgPos: `-${col * PREVIEW_W}px -${row * PREVIEW_H}px`,
+  };
+}
 
 export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   t,
@@ -33,6 +72,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   endTime,
   loopSelection,
   chapters,
+  storyboard,
   onChangeRange,
   onSeek,
   onPreviewClip,
@@ -42,6 +82,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   const [dragMode, setDragMode] = useState<DragMode>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverX, setHoverX] = useState<number>(0);
+  const [trackWidth, setTrackWidth] = useState<number>(600);
 
   const dragOriginRef = useRef<{
     clientX: number;
@@ -115,11 +156,6 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     };
   }, [dragMode, duration, startTime, endTime, minGap, onChangeRange, onSeek]);
 
-  /**
-   * Smartly applies a user-typed Start timestamp:
-   * Never rejects or snaps back when Start >= current End — automatically shifts End forward
-   * preserving clip duration so typing "02:00" then "02:30" works effortlessly!
-   */
   const applyParsedStart = (parsed: number, shouldSeek: boolean) => {
     const maxStart = Math.max(0, duration - minGap);
     const nextStart = Math.max(0, Math.min(parsed, maxStart));
@@ -136,10 +172,6 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     return nextStart;
   };
 
-  /**
-   * Smartly applies a user-typed End timestamp:
-   * Automatically pulls Start earlier if user types an End <= current Start.
-   */
   const applyParsedEnd = (parsed: number, shouldSeek: boolean) => {
     const nextEnd = Math.min(duration, Math.max(minGap, parsed));
     let nextStart = startTime;
@@ -178,7 +210,6 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   };
 
   const handleStartChange = (val: string) => {
-    // Allow digits, colons, dots, spaces while typing
     const filtered = val.replace(/[^0-9:.\s]/g, '');
     setStartDraft(filtered);
     if (isCompleteTimeDraft(filtered)) {
@@ -212,12 +243,15 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     onSeek(next);
   };
 
-  const setStartToCurrent = () => {
-    applyParsedStart(Math.floor(currentTime), false);
-  };
-
-  const setEndToCurrent = () => {
-    applyParsedEnd(Math.ceil(currentTime), false);
+  const applyPresetLength = (seconds: number) => {
+    const clampedLen = Math.min(duration, seconds);
+    if (startTime + clampedLen <= duration) {
+      onChangeRange(startTime, startTime + clampedLen);
+    } else {
+      const nextStart = Math.max(0, duration - clampedLen);
+      onChangeRange(nextStart, duration);
+      onSeek(nextStart);
+    }
   };
 
   const startPct = duration > 0 ? (startTime / duration) * 100 : 0;
@@ -231,6 +265,14 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
       ? chapters.find((c) => hoverTime >= c.startTime && hoverTime <= c.endTime)
       : null;
 
+  const hoverSprite = hoverTime !== null ? computeStoryboardSprite(storyboard, hoverTime) : null;
+  const clampedPreviewX = Math.min(
+    Math.max(PREVIEW_W / 2 + 4, hoverX),
+    Math.max(PREVIEW_W / 2 + 4, trackWidth - PREVIEW_W / 2 - 4),
+  );
+
+  const presetLengths = [15, 30, 60].filter((sec) => duration >= sec);
+
   return (
     <div className="w-full glass-panel rounded-2xl px-4 py-3.5 space-y-3 shrink-0">
       {/* Visual Dual-Handle Scrubber Track */}
@@ -240,6 +282,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         onMouseMove={(e) => {
           const rect = trackRef.current?.getBoundingClientRect();
           if (!rect) return;
+          setTrackWidth(rect.width);
           setHoverX(Math.min(rect.width, Math.max(0, e.clientX - rect.left)));
           setHoverTime(clientXToSeconds(e.clientX));
         }}
@@ -251,19 +294,52 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           setDragMode('seek');
         }}
       >
-        {/* Hover Tooltip */}
+        {/* YouTube-style Hover Thumbnail Preview Card (or compact timestamp tooltip) */}
         {hoverTime !== null && !dragMode && (
-          <div
-            style={{ left: `${hoverX}px` }}
-            className="pointer-events-none absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-zinc-900/95 border border-white/10 text-[11px] font-mono tabular-nums text-zinc-200 whitespace-nowrap shadow-lg z-20 flex items-center gap-1.5"
-          >
-            <span>{formatTime(hoverTime, forceHours)}</span>
-            {hoveredChapter?.title && (
-              <span className="font-sans text-zinc-400 max-w-[160px] truncate">
-                · {hoveredChapter.title}
-              </span>
-            )}
-          </div>
+          hoverSprite ? (
+            <div
+              style={{ left: `${clampedPreviewX}px` }}
+              className="pointer-events-none absolute bottom-full mb-2.5 -translate-x-1/2 rounded-xl overflow-hidden bg-zinc-950 border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.85)] z-40"
+            >
+              <div
+                style={{
+                  width: `${PREVIEW_W}px`,
+                  height: `${PREVIEW_H}px`,
+                  backgroundImage: `url("${hoverSprite.url}")`,
+                  backgroundSize: hoverSprite.bgSize,
+                  backgroundPosition: hoverSprite.bgPos,
+                  backgroundRepeat: 'no-repeat',
+                }}
+                className="relative bg-black"
+              >
+                <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/90 via-black/50 to-transparent flex items-center justify-center gap-1.5">
+                  <span className="font-mono text-[11px] font-medium tabular-nums text-white">
+                    {formatTime(hoverTime, forceHours)}
+                  </span>
+                </div>
+              </div>
+              {hoveredChapter?.title && (
+                <div
+                  style={{ maxWidth: `${PREVIEW_W}px` }}
+                  className="px-2 py-1 bg-zinc-950/95 text-[10.5px] text-zinc-300 truncate text-center border-t border-white/[0.06]"
+                >
+                  {hoveredChapter.title}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div
+              style={{ left: `${hoverX}px` }}
+              className="pointer-events-none absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-zinc-900/95 border border-white/10 text-[11px] font-mono tabular-nums text-zinc-200 whitespace-nowrap shadow-lg z-30 flex items-center gap-1.5"
+            >
+              <span>{formatTime(hoverTime, forceHours)}</span>
+              {hoveredChapter?.title && (
+                <span className="font-sans text-zinc-400 max-w-[160px] truncate">
+                  · {hoveredChapter.title}
+                </span>
+              )}
+            </div>
+          )
         )}
 
         {/* Base Rail */}
@@ -357,11 +433,11 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         </div>
       </div>
 
-      {/* Precise Editable Minute & Second Controls Row */}
-      <div className="flex items-center justify-between gap-3">
+      {/* Precise Editable Minute & Second Controls + Quick Duration Presets */}
+      <div className="flex items-center justify-between gap-2">
         {/* Start Time Control */}
         <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider mr-1">
+          <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider mr-0.5">
             {t.start}
           </span>
           <div className="flex items-center bg-white/[0.04] border border-white/[0.09] focus-within:border-[#ff3b5c]/70 focus-within:bg-white/[0.07] rounded-xl p-0.5 transition-colors">
@@ -399,7 +475,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
                   nudgeStart(-1);
                 }
               }}
-              className="w-[74px] bg-transparent text-center font-mono text-[13px] font-medium tabular-nums text-zinc-100 outline-none select-text"
+              className="w-[70px] bg-transparent text-center font-mono text-[13px] font-medium tabular-nums text-zinc-100 outline-none select-text"
               aria-label={t.start}
               placeholder="00:00"
             />
@@ -414,7 +490,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           </div>
           <button
             type="button"
-            onClick={setStartToCurrent}
+            onClick={() => applyParsedStart(Math.floor(currentTime), false)}
             className="h-8 w-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-400 hover:text-[#ff7088] transition-colors"
             title={`${t.setToCurrent} (I)`}
           >
@@ -422,7 +498,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           </button>
         </div>
 
-        {/* Center Duration + Preview Pill */}
+        {/* Center Duration + Loop + Quick Presets (15s / 30s / 60s) */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -446,13 +522,35 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           >
             <Repeat className="w-3.5 h-3.5" />
           </button>
+
+          {presetLengths.length > 0 && (
+            <div className="hidden sm:flex items-center p-0.5 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+              {presetLengths.map((sec) => {
+                const active = clipLength === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => applyPresetLength(sec)}
+                    className={`h-7 px-2 rounded-lg font-mono text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'bg-white/[0.12] text-white'
+                        : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* End Time Control */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={setEndToCurrent}
+            onClick={() => applyParsedEnd(Math.ceil(currentTime), false)}
             className="h-8 w-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-400 hover:text-[#ff7088] transition-colors"
             title={`${t.setToCurrent} (O)`}
           >
@@ -493,7 +591,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
                   nudgeEnd(-1);
                 }
               }}
-              className="w-[74px] bg-transparent text-center font-mono text-[13px] font-medium tabular-nums text-zinc-100 outline-none select-text"
+              className="w-[70px] bg-transparent text-center font-mono text-[13px] font-medium tabular-nums text-zinc-100 outline-none select-text"
               aria-label={t.end}
               placeholder="00:30"
             />
@@ -506,7 +604,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
               <Plus className="w-3 h-3" />
             </button>
           </div>
-          <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider ml-1">
+          <span className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider ml-0.5">
             {t.end}
           </span>
         </div>

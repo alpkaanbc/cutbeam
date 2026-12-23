@@ -1,6 +1,6 @@
 import React from 'react';
-import { Clock, Copy, Globe, Loader2, Minus, Settings, Square, X } from 'lucide-react';
-import type { AppLanguage, EngineStatus } from '../../electron/types';
+import { ArrowUpRight, Clock, Copy, Globe, Loader2, Minus, Settings, Square, X } from 'lucide-react';
+import type { AppLanguage, EngineStatus, UpdateInfo } from '../../electron/types';
 import type { Translations } from '../i18n/translations';
 
 interface TitleBarProps {
@@ -13,6 +13,7 @@ interface TitleBarProps {
   onGoHome?: () => void;
   showHomeClick: boolean;
   engineStatus: EngineStatus | null;
+  updateInfo: UpdateInfo | null;
   isMaximized: boolean;
 }
 
@@ -26,11 +27,12 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onGoHome,
   showHomeClick,
   engineStatus,
+  updateInfo,
   isMaximized,
 }) => {
   return (
     <header className="app-drag h-[52px] shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#09090b]/85 backdrop-blur-md z-30">
-      {/* Left: Brand */}
+      {/* Left: Brand & Silent Status Badges */}
       <div className="flex items-center gap-3 app-no-drag">
         <button
           type="button"
@@ -65,6 +67,18 @@ export const TitleBar: React.FC<TitleBarProps> = ({
               {engineStatus.downloadPercent > 0 ? ` %${engineStatus.downloadPercent}` : '...'}
             </span>
           </div>
+        )}
+
+        {updateInfo?.hasUpdate && (
+          <button
+            type="button"
+            onClick={() => window.cutbeam.shell.openExternal(updateInfo.releaseUrl)}
+            className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11.5px] font-medium text-emerald-300 transition-colors animate-fade-in"
+            title={`${t.updateAvailable}: v${updateInfo.latestVersion}`}
+          >
+            <span>v{updateInfo.latestVersion}</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </button>
         )}
       </div>
 

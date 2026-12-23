@@ -4,6 +4,7 @@ export interface Translations {
   pastePlaceholder: string;
   pasteBtn: string;
   openClipboardLink: string;
+  dropLinkHint: string;
   loadingVideo: string;
   enginePreparing: string;
   invalidUrl: string;
@@ -66,11 +67,16 @@ export interface Translations {
   defaultUploadHost: string;
   discordWebhook: string;
   discordPlaceholder: string;
+  cookieBrowser: string;
+  cookieBrowserOff: string;
   autoClipboard: string;
   openAfterDownload: string;
   engineSection: string;
   updateEngine: string;
   updatingEngine: string;
+  checkUpdate: string;
+  upToDate: string;
+  updateAvailable: string;
   ready: string;
   close: string;
   verticalHint: string;
@@ -78,12 +84,18 @@ export interface Translations {
   previewUnavailable: string;
   loadingQualities: string;
   fullVideoBadge: string;
+  muteClip: string;
+  discordCompact: string;
+  subtitlesLabel: string;
+  subtitlesOff: string;
+  renameFileHint: string;
 }
 
 const tr: Translations = {
   pastePlaceholder: 'YouTube linkini yapıştır...',
   pasteBtn: 'Yapıştır',
   openClipboardLink: 'Panodaki videoyu aç',
+  dropLinkHint: 'YouTube linkini buraya bırak',
   loadingVideo: 'Video yükleniyor...',
   enginePreparing: 'Motor hazırlanıyor',
   invalidUrl: 'Geçerli bir YouTube linki girin',
@@ -146,11 +158,16 @@ const tr: Translations = {
   defaultUploadHost: 'Paylaşım Sitesi',
   discordWebhook: 'Discord Webhook URL',
   discordPlaceholder: 'https://discord.com/api/webhooks/...',
+  cookieBrowser: 'Tarayıcı Çerezi (Yaş / Kısıtlı Videolar)',
+  cookieBrowserOff: 'Kapalı',
   autoClipboard: 'Panodaki YouTube linkini otomatik algıla',
   openAfterDownload: 'İndirme bitince klasörü aç',
   engineSection: 'İndirme Motoru (yt-dlp)',
   updateEngine: 'Güncelle',
   updatingEngine: 'Güncelleniyor...',
+  checkUpdate: 'Güncelleme kontrolü',
+  upToDate: 'Uygulama güncel',
+  updateAvailable: 'Yeni sürüm',
   ready: 'Hazır',
   close: 'Kapat',
   verticalHint: '9:16 Dikey',
@@ -158,12 +175,18 @@ const tr: Translations = {
   previewUnavailable: 'Önizleme akışı yok — süre aralığını seçip klip alabilirsiniz',
   loadingQualities: 'Kaliteler yükleniyor...',
   fullVideoBadge: 'Tam',
+  muteClip: 'Sessiz klip (sesi kaldır)',
+  discordCompact: 'Discord (<10 MB sıkıştır)',
+  subtitlesLabel: 'Altyazı göm (CC)',
+  subtitlesOff: 'Kapalı',
+  renameFileHint: 'Kaydedilecek dosya adını düzenle',
 };
 
 const en: Translations = {
   pastePlaceholder: 'Paste a YouTube link...',
   pasteBtn: 'Paste',
   openClipboardLink: 'Open link from clipboard',
+  dropLinkHint: 'Drop YouTube link here',
   loadingVideo: 'Loading video...',
   enginePreparing: 'Preparing engine',
   invalidUrl: 'Enter a valid YouTube link',
@@ -226,11 +249,16 @@ const en: Translations = {
   defaultUploadHost: 'Watch / Share Host',
   discordWebhook: 'Discord Webhook URL',
   discordPlaceholder: 'https://discord.com/api/webhooks/...',
+  cookieBrowser: 'Browser Cookies (Age / Restricted Videos)',
+  cookieBrowserOff: 'Off',
   autoClipboard: 'Auto-detect YouTube links in clipboard',
   openAfterDownload: 'Reveal folder after download',
   engineSection: 'Clip Engine (yt-dlp)',
   updateEngine: 'Update',
   updatingEngine: 'Updating...',
+  checkUpdate: 'Check for updates',
+  upToDate: 'Up to date',
+  updateAvailable: 'Update',
   ready: 'Ready',
   close: 'Close',
   verticalHint: '9:16 Vertical',
@@ -238,6 +266,11 @@ const en: Translations = {
   previewUnavailable: 'Preview stream unavailable — set timestamps below to clip',
   loadingQualities: 'Loading qualities...',
   fullVideoBadge: 'Full',
+  muteClip: 'Mute audio',
+  discordCompact: 'Discord (<10 MB compress)',
+  subtitlesLabel: 'Burn-in subtitles (CC)',
+  subtitlesOff: 'Off',
+  renameFileHint: 'Edit output file name',
 };
 
 export const translations: Record<AppLanguage, Translations> = { tr, en };

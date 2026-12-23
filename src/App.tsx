@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Film, Link2, Loader2, Scissors, X } from 'lucide-react';
+import { ArrowLeft, Film, Link2, Loader2, Pencil, Scissors, X } from 'lucide-react';
 import type {
   AppSettings,
   ClipAspect,
@@ -10,6 +10,7 @@ import type {
   DefaultUploadHost,
   EngineStatus,
   ShareHost,
+  UpdateInfo,
   VideoInfo,
 } from '../electron/types';
 import { translations } from './i18n/translations';
@@ -29,6 +30,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultQuality: '1080',
   defaultShareHost: 'videy',
   discordWebhookUrl: '',
+  cookieBrowser: 'none',
   autoDetectClipboard: true,
   openFolderAfterDownload: false,
 };
@@ -37,6 +39,8 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
+  const [appVersion, setAppVersion] = useState('1.1.0');
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
   const [urlInput, setUrlInput] = useState('');
@@ -45,8 +49,14 @@ export default function App() {
   const [videoError, setVideoError] = useState<string | null>(null);
   const [video, setVideo] = useState<VideoInfo | null>(null);
 
-  // Studio mode: Clip vs Full Video
+  // Drag & Drop YouTube URL state
+  const [isDraggingLink, setIsDraggingLink] = useState(false);
+  const dragDepthRef = useRef(0);
+
+  // Studio mode & inline custom file name
   const [mode, setMode] = useState<StudioMode>('clip');
+  const [customFileName, setCustomFileName] = useState('');
+  const [editingTitle, setEditingTitle] = useState(false);
 
   // Playback & range state
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -60,6 +70,9 @@ export default function App() {
   const [format, setFormat] = useState<ClipFormat>('mp4');
   const [quality, setQuality] = useState<ClipQuality>('1080');
   const [aspect, setAspect] = useState<ClipAspect>('original');
+  const [mute, setMute] = useState(false);
+  const [discordCompress, setDiscordCompress] = useState(false);
+  const [subtitleLang, setSubtitleLang] = useState<string | null>(null);
 
   // Job progress & results + zero-reencode reuse cache
   const [busy, setBusy] = useState(false);
@@ -92,17 +105,20 @@ export default function App() {
       window.cutbeam.history.get(),
       window.cutbeam.engine.getStatus(),
       window.cutbeam.window.isMaximized(),
-    ]).then(([s, h, e, max]) => {
+      window.cutbeam.app.getVersion(),
+    ]).then(([s, h, e, max, ver]) => {
       if (!mounted) return;
       setSettings(s);
       setQuality(s.defaultQuality);
       setHistory(h);
       setEngineStatus(e);
       setIsMaximized(max);
+      setAppVersion(ver);
     });
 
     const offMax = window.cutbeam.window.onMaximizedChange(setIsMaximized);
     const offEngine = window.cutbeam.engine.onStatusChange(setEngineStatus);
+    const offUpdate = window.cutbeam.app.onUpdateAvailable(setUpdateInfo);
     const offProgress = window.cutbeam.clip.onProgress((p) => {
       activeJobIdRef.current = p.jobId;
       setProgress(p);
@@ -121,6 +137,10 @@ export default function App() {
             update.previewUrl !== undefined ? update.previewUrl : prev.previewUrl,
           chapters:
             update.chapters && update.chapters.length > 0 ? update.chapters : prev.chapters,
+          storyboard:
+            update.storyboard !== undefined ? update.storyboard : prev.storyboard,
+          subtitles:
+            update.subtitles && update.subtitles.length > 0 ? update.subtitles : prev.subtitles,
           formatsReady: update.formatsReady,
         };
       });
@@ -130,6 +150,7 @@ export default function App() {
       mounted = false;
       offMax();
       offEngine();
+      offUpdate();
       offProgress();
       offFormats();
     };
@@ -174,6 +195,9 @@ export default function App() {
       setLastResult(null);
       setLastNotice(null);
       setClipboardSuggestion(null);
+      setCustomFileName('');
+      setEditingTitle(false);
+      setSubtitleLang(null);
       cachedClipRef.current = null;
 
       try {
@@ -194,6 +218,49 @@ export default function App() {
     [t.invalidUrl],
   );
 
+  // Drag & Drop handlers for dropping YouTube URLs straight onto Cutbeam window
+  const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (busy || loadingVideo) return;
+    dragDepthRef.current += 1;
+    setIsDraggingLink(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingLink(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingLink(false);
+    if (busy || loadingVideo) return;
+
+    const raw =
+      e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '';
+    const firstLine = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith('#'));
+
+    if (!firstLine) return;
+    const valid = extractYouTubeUrl(firstLine);
+    if (valid) {
+      setUrlInput(valid);
+      handleLoadUrl(valid);
+    } else {
+      showToast(t.invalidUrl, 'error');
+    }
+  };
+
   const seekTo = useCallback((sec: number) => {
     const el = videoRef.current;
     setCurrentTime(sec);
@@ -206,7 +273,11 @@ export default function App() {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
-      if (mode === 'clip' && loopSelection && (el.currentTime < startTime || el.currentTime >= endTime)) {
+      if (
+        mode === 'clip' &&
+        loopSelection &&
+        (el.currentTime < startTime || el.currentTime >= endTime)
+      ) {
         el.currentTime = startTime;
       }
       el.play().catch(() => {});
@@ -313,7 +384,7 @@ export default function App() {
       setLastResult(null);
       setLastNotice(null);
 
-      const sig = `${video.id}|${startTime}|${endTime}|${format}|${quality}|${aspect}`;
+      const sig = `${video.id}|${startTime}|${endTime}|${format}|${quality}|${aspect}|${mute}|${discordCompress}|${subtitleLang || ''}|${customFileName.trim()}`;
       const canReuse =
         actionMode !== 'download' &&
         cachedClipRef.current &&
@@ -329,12 +400,17 @@ export default function App() {
             url: video.url,
             videoId: video.id,
             title: video.title,
+            channel: video.channel,
+            customFileName: customFileName.trim() || undefined,
             thumbnail: video.thumbnail,
             startTime,
             endTime,
             format,
             quality,
             aspect,
+            mute: format === 'mp4' ? mute : false,
+            discordCompress: format === 'mp4' ? discordCompress : false,
+            subtitleLang: format !== 'mp3' ? subtitleLang : null,
           });
           cachedClipRef.current = { signature: sig, record };
         }
@@ -349,7 +425,7 @@ export default function App() {
             filePath: record.filePath,
             host,
             recordId: record.id,
-            caption: `${video.title} (${format.toUpperCase()})`,
+            caption: `${customFileName.trim() || video.title} (${format.toUpperCase()})`,
           });
 
           if (shareRes.shareUrl) {
@@ -389,6 +465,10 @@ export default function App() {
       format,
       quality,
       aspect,
+      mute,
+      discordCompress,
+      subtitleLang,
+      customFileName,
       settings.defaultShareHost,
       t,
       showToast,
@@ -414,7 +494,7 @@ export default function App() {
     let targetDir = settings.fullVideoOutputDir;
     if (!targetDir) {
       const picked = await handlePickFullVideoDir();
-      if (!picked) return; // User cancelled folder picker
+      if (!picked) return;
       targetDir = picked;
     }
 
@@ -430,6 +510,8 @@ export default function App() {
         url: video.url,
         videoId: video.id,
         title: video.title,
+        channel: video.channel,
+        customFileName: customFileName.trim() || undefined,
         thumbnail: video.thumbnail,
         duration: video.duration,
         format: fullFormat,
@@ -459,6 +541,7 @@ export default function App() {
     handlePickFullVideoDir,
     format,
     quality,
+    customFileName,
     t.videoSaved,
     showToast,
   ]);
@@ -541,6 +624,9 @@ export default function App() {
     setVideoError(null);
     setLastResult(null);
     setLastNotice(null);
+    setCustomFileName('');
+    setEditingTitle(false);
+    setSubtitleLang(null);
     cachedClipRef.current = null;
   };
 
@@ -555,7 +641,13 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#09090b] ambient-glow overflow-hidden relative">
+    <div
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="h-screen w-screen flex flex-col bg-[#09090b] ambient-glow overflow-hidden relative"
+    >
       <TitleBar
         t={t}
         language={settings.language}
@@ -566,6 +658,7 @@ export default function App() {
         onGoHome={resetToHome}
         showHomeClick={Boolean(video) && !busy}
         engineStatus={engineStatus}
+        updateInfo={updateInfo}
         isMaximized={isMaximized}
       />
 
@@ -584,8 +677,8 @@ export default function App() {
           onDismissClipboard={() => setClipboardSuggestion(null)}
         />
       ) : (
-        <main className="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3.5 max-w-[1060px] w-full mx-auto animate-fade-in">
-          {/* Compact Top Bar: Back, Title, Mode Switch (Klip / Tam Video), Quick Link */}
+        <main className="flex-1 min-h-0 flex flex-col gap-3 px-4 py-3.5 max-w-[1080px] w-full mx-auto animate-fade-in">
+          {/* Compact Top Bar: Back, Inline-Editable Filename/Title, Mode Switch, Quick Link */}
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
@@ -598,9 +691,41 @@ export default function App() {
             </button>
 
             <div className="flex-1 min-w-0">
-              <div className="text-[13.5px] font-medium text-zinc-100 truncate leading-tight">
-                {video.title}
-              </div>
+              {editingTitle ? (
+                <input
+                  type="text"
+                  value={customFileName}
+                  onChange={(e) => setCustomFileName(e.target.value)}
+                  onBlur={() => setEditingTitle(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setEditingTitle(false);
+                    } else if (e.key === 'Escape') {
+                      setCustomFileName('');
+                      setEditingTitle(false);
+                    }
+                  }}
+                  placeholder={video.title}
+                  autoFocus
+                  className="w-full h-7 px-2 rounded-lg bg-white/[0.07] border border-[#ff3b5c]/60 text-[13.5px] font-medium text-zinc-100 outline-none select-text"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (busy) return;
+                    if (!customFileName) setCustomFileName(video.title);
+                    setEditingTitle(true);
+                  }}
+                  className="group flex items-center gap-1.5 max-w-full text-left rounded-md hover:text-white transition-colors"
+                  title={t.renameFileHint}
+                >
+                  <span className="text-[13.5px] font-medium text-zinc-100 truncate leading-tight">
+                    {customFileName.trim() || video.title}
+                  </span>
+                  <Pencil className="w-3 h-3 text-zinc-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                </button>
+              )}
               <div className="text-[11.5px] text-zinc-500 truncate mt-0.5">{video.channel}</div>
             </div>
 
@@ -706,6 +831,7 @@ export default function App() {
               endTime={endTime}
               loopSelection={loopSelection}
               chapters={video.chapters}
+              storyboard={video.storyboard}
               onChangeRange={handleRangeChange}
               onSeek={seekTo}
               onPreviewClip={previewClip}
@@ -720,6 +846,10 @@ export default function App() {
             format={format}
             quality={quality}
             aspect={aspect}
+            mute={mute}
+            discordCompress={discordCompress}
+            subtitleLang={subtitleLang}
+            subtitles={video.subtitles}
             availableQualities={video.availableQualities}
             qualitySizes={video.qualitySizes}
             videoDuration={video.duration}
@@ -730,6 +860,9 @@ export default function App() {
             onChangeFormat={setFormat}
             onChangeQuality={setQuality}
             onChangeAspect={setAspect}
+            onToggleMute={() => setMute((v) => !v)}
+            onToggleDiscordCompress={() => setDiscordCompress((v) => !v)}
+            onChangeSubtitleLang={setSubtitleLang}
             busy={busy}
             progress={progress}
             lastResult={lastResult}
@@ -755,6 +888,16 @@ export default function App() {
             onCopyExistingLink={handleCopyLink}
           />
         </main>
+      )}
+
+      {/* Drag & Drop Link Overlay (invisible until dragging a URL over window) */}
+      {isDraggingLink && (
+        <div className="pointer-events-none fixed inset-3 top-14 rounded-2xl bg-[#09090b]/85 backdrop-blur-md border-2 border-dashed border-[#ff3b5c] z-50 flex flex-col items-center justify-center gap-3 animate-fade-in">
+          <span className="w-12 h-12 rounded-2xl bg-[#ff3b5c]/20 text-[#ff5b76] flex items-center justify-center">
+            <Link2 className="w-6 h-6" />
+          </span>
+          <span className="text-[15px] font-medium text-white">{t.dropLinkHint}</span>
+        </div>
       )}
 
       {/* Floating Minimal Toast */}
@@ -798,12 +941,21 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
+        appVersion={appVersion}
+        updateInfo={updateInfo}
         engineStatus={engineStatus}
         onUpdateSettings={handleUpdateSettings}
         onUpdateEngine={async () => {
           const next = await window.cutbeam.engine.ensure(true);
           setEngineStatus(next);
           showToast(`yt-dlp ${next.ytdlpVersion || t.ready}`);
+        }}
+        onCheckUpdate={async () => {
+          const info = await window.cutbeam.app.checkUpdate();
+          setUpdateInfo(info);
+          showToast(
+            info.hasUpdate ? `${t.updateAvailable}: v${info.latestVersion}` : t.upToDate,
+          );
         }}
       />
     </div>

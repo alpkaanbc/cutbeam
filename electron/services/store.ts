@@ -1,7 +1,7 @@
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AppSettings, ClipRecord, DefaultUploadHost } from '../types';
+import type { AppSettings, ClipRecord, CookieBrowser, DefaultUploadHost } from '../types';
 
 interface StoreData {
   settings: AppSettings;
@@ -26,6 +26,7 @@ function getDefaultSettings(): AppSettings {
     defaultQuality: '1080',
     defaultShareHost: 'videy',
     discordWebhookUrl: '',
+    cookieBrowser: 'none',
     autoDetectClipboard: true,
     openFolderAfterDownload: false,
   };
@@ -38,6 +39,8 @@ const VALID_UPLOAD_HOSTS: DefaultUploadHost[] = [
   'litterbox-24h',
   'catbox',
 ];
+
+const VALID_BROWSERS: CookieBrowser[] = ['none', 'chrome', 'edge', 'firefox', 'brave', 'opera'];
 
 class AppStore {
   private filePath: string | null = null;
@@ -60,9 +63,11 @@ class AppStore {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
         const parsed = JSON.parse(raw) as Partial<StoreData>;
         const mergedSettings = { ...defaults.settings, ...(parsed.settings || {}) };
-        // Migrate old default download hosts to watch-page host 'videy'
         if (!VALID_UPLOAD_HOSTS.includes(mergedSettings.defaultShareHost)) {
           mergedSettings.defaultShareHost = 'videy';
+        }
+        if (!VALID_BROWSERS.includes(mergedSettings.cookieBrowser)) {
+          mergedSettings.cookieBrowser = 'none';
         }
         this.data = {
           settings: mergedSettings,
