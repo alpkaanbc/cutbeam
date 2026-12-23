@@ -25,4 +25,4 @@ npm run dev
 
 1. Keep the UI minimal and clutter-free — avoid unnecessary text, popups, or complex flows.
 2. Run `npm run typecheck` and `npm run build` before opening a pull request.
-3. Update both Turkish (`tr`) and English (`en`) strings in `src/i18n/translations.ts` when adding UI labels.
+3. Update translation packs in `src/i18n/` (`locales-eu.ts` & `locales-asia.ts`) when adding UI labels — TypeScript enforces 100% key coverage across all 20 supported languages.

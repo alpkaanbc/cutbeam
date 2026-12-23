@@ -274,7 +274,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   const presetLengths = [15, 30, 60].filter((sec) => duration >= sec);
 
   return (
-    <div className="w-full glass-panel rounded-2xl px-4 py-3.5 space-y-3 shrink-0">
+    <div dir="ltr" className="w-full glass-panel rounded-2xl px-4 py-3.5 space-y-3 shrink-0">
       {/* Visual Dual-Handle Scrubber Track */}
       <div
         ref={trackRef}

@@ -1,11 +1,74 @@
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AppSettings, ClipRecord, CookieBrowser, DefaultUploadHost } from '../types';
+import type {
+  AppLanguage,
+  AppSettings,
+  ClipRecord,
+  CookieBrowser,
+  DefaultUploadHost,
+} from '../types';
 
 interface StoreData {
   settings: AppSettings;
   history: ClipRecord[];
+}
+
+export const SUPPORTED_LANGUAGES: AppLanguage[] = [
+  'tr',
+  'en',
+  'es',
+  'pt',
+  'de',
+  'fr',
+  'it',
+  'nl',
+  'pl',
+  'ru',
+  'uk',
+  'ar',
+  'hi',
+  'id',
+  'vi',
+  'th',
+  'ja',
+  'ko',
+  'zh',
+  'zh-TW',
+];
+
+/**
+ * Automatically maps any OS / Electron locale string (e.g. "tr-TR", "pt-BR",
+ * "zh-Hant-TW", "zh-HK", "es-MX", "uk-UA", "in-ID") to a supported Cutbeam language.
+ */
+export function detectSystemLanguage(rawLocale?: string): AppLanguage {
+  const raw = (rawLocale || app.getLocale() || 'en').trim().toLowerCase().replace(/_/g, '-');
+  if (!raw) return 'en';
+
+  // Traditional Chinese regions/scripts -> zh-TW
+  if (
+    raw === 'zh-tw' ||
+    raw === 'zh-hk' ||
+    raw === 'zh-mo' ||
+    raw.includes('hant')
+  ) {
+    return 'zh-TW';
+  }
+  if (raw.startsWith('zh')) {
+    return 'zh';
+  }
+
+  // Legacy Indonesian locale code ("in")
+  if (raw === 'in' || raw.startsWith('in-')) {
+    return 'id';
+  }
+
+  const base = raw.split('-')[0] as AppLanguage;
+  if (SUPPORTED_LANGUAGES.includes(base)) {
+    return base;
+  }
+
+  return 'en';
 }
 
 function getDefaultOutputDir(): string {
@@ -18,9 +81,8 @@ function getDefaultOutputDir(): string {
 }
 
 function getDefaultSettings(): AppSettings {
-  const locale = (app.getLocale() || 'tr').toLowerCase();
   return {
-    language: locale.startsWith('en') ? 'en' : 'tr',
+    language: detectSystemLanguage(),
     outputDir: getDefaultOutputDir(),
     fullVideoOutputDir: '',
     defaultQuality: '1080',
@@ -63,6 +125,9 @@ class AppStore {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
         const parsed = JSON.parse(raw) as Partial<StoreData>;
         const mergedSettings = { ...defaults.settings, ...(parsed.settings || {}) };
+        if (!SUPPORTED_LANGUAGES.includes(mergedSettings.language)) {
+          mergedSettings.language = detectSystemLanguage();
+        }
         if (!VALID_UPLOAD_HOSTS.includes(mergedSettings.defaultShareHost)) {
           mergedSettings.defaultShareHost = 'videy';
         }

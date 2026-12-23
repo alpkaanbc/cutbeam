@@ -62,7 +62,7 @@ Most YouTube tools are either cluttered command-line scripts or ad-ridden websit
 ### Clean Desktop Experience
 - **Paste, Auto-Detect, or Drag & Drop:** Detects YouTube links on your clipboard or lets you drag-and-drop URLs directly onto the window.
 - **Zero Setup:** Bundles `ffmpeg-static`, auto-downloads/updates official `yt-dlp`, supports optional browser cookies (`Chrome` / `Edge` / `Firefox` / `Brave` / `Opera`) for restricted videos, and checks GitHub Releases silently for updates.
-- **Bilingual (`TR / EN`):** Instant Turkish & English switch right in the top bar.
+- **20 Languages (Auto-Detected):** Automatically matches your OS language on first launch — supports Turkish, English, Spanish, Portuguese, German, French, Italian, Dutch, Polish, Russian, Ukrainian, Arabic, Hindi, Indonesian, Vietnamese, Thai, Japanese, Korean, Simplified Chinese, and Traditional Chinese.
 
 <p align="center">
   <img src="docs/screenshot-landing.png" width="420" alt="Cutbeam Minimalist Landing" />

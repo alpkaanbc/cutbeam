@@ -3,7 +3,27 @@ export type ClipQuality = 'best' | '1080' | '720' | '480' | '360' | '240' | '144
 export type ClipAspect = 'original' | 'vertical';
 export type ShareHost = 'videy' | 'gofile' | 'litterbox-72h' | 'litterbox-24h' | 'catbox' | 'discord';
 export type DefaultUploadHost = 'videy' | 'gofile' | 'litterbox-72h' | 'litterbox-24h' | 'catbox';
-export type AppLanguage = 'tr' | 'en';
+export type AppLanguage =
+  | 'tr'
+  | 'en'
+  | 'es'
+  | 'pt'
+  | 'de'
+  | 'fr'
+  | 'it'
+  | 'nl'
+  | 'pl'
+  | 'ru'
+  | 'uk'
+  | 'ar'
+  | 'hi'
+  | 'id'
+  | 'vi'
+  | 'th'
+  | 'ja'
+  | 'ko'
+  | 'zh'
+  | 'zh-TW';
 export type CookieBrowser = 'none' | 'chrome' | 'edge' | 'firefox' | 'brave' | 'opera';
 
 export interface VideoChapter {

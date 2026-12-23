@@ -1,7 +1,23 @@
-import React from 'react';
-import { ArrowUpRight, Clock, Copy, Globe, Loader2, Minus, Settings, Square, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Clock,
+  Copy,
+  Globe,
+  Loader2,
+  Minus,
+  Settings,
+  Square,
+  X,
+} from 'lucide-react';
 import type { AppLanguage, EngineStatus, UpdateInfo } from '../../electron/types';
-import type { Translations } from '../i18n/translations';
+import {
+  getLanguageOption,
+  LANGUAGE_OPTIONS,
+  type Translations,
+} from '../i18n/translations';
 
 interface TitleBarProps {
   t: Translations;
@@ -30,8 +46,34 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   updateInfo,
   isMaximized,
 }) => {
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLangMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [langMenuOpen]);
+
+  const currentLangOpt = getLanguageOption(language);
+
   return (
-    <header className="app-drag h-[52px] shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#09090b]/85 backdrop-blur-md z-30">
+    <header
+      dir="ltr"
+      className="app-drag h-[52px] shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#09090b]/85 backdrop-blur-md z-40"
+    >
       {/* Left: Brand & Silent Status Badges */}
       <div className="flex items-center gap-3 app-no-drag">
         <button
@@ -82,27 +124,62 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         )}
       </div>
 
-      {/* Right: Spacious Utility Pills & Window Controls */}
+      {/* Right: Sleek Language Picker, Utility Pills & Window Controls */}
       <div className="flex items-center gap-2 app-no-drag">
-        {/* Language Segmented Pill */}
-        <div className="flex items-center h-9 p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.08]">
-          <span className="pl-2 pr-1 text-zinc-500 flex items-center">
-            <Globe className="w-3.5 h-3.5" />
-          </span>
-          {(['tr', 'en'] as AppLanguage[]).map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              onClick={() => onSelectLanguage(lang)}
-              className={`h-7 px-2.5 rounded-[9px] text-[12px] font-semibold tracking-wide transition-all ${
-                language === lang
-                  ? 'bg-white/[0.13] text-white shadow-xs'
-                  : 'text-zinc-400 hover:text-zinc-200'
+        {/* Compact 20-Language Dropdown Picker */}
+        <div className="relative" ref={langMenuRef}>
+          <button
+            type="button"
+            onClick={() => setLangMenuOpen((v) => !v)}
+            className={`h-9 px-3 rounded-xl border flex items-center gap-1.5 text-[12.5px] font-medium transition-colors ${
+              langMenuOpen
+                ? 'bg-white/[0.12] border-white/[0.18] text-white'
+                : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-300 hover:text-white'
+            }`}
+            title={currentLangOpt.nativeName}
+            aria-label="Language"
+          >
+            <Globe className="w-3.5 h-3.5 text-zinc-400" />
+            <span className="font-mono text-[12px] font-semibold tracking-wide">
+              {currentLangOpt.short}
+            </span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                langMenuOpen ? 'rotate-180' : ''
               }`}
-            >
-              {lang.toUpperCase()}
-            </button>
-          ))}
+            />
+          </button>
+
+          {langMenuOpen && (
+            <div className="absolute right-0 top-full mt-2 w-[210px] max-h-[360px] overflow-y-auto rounded-2xl bg-[#131317]/[0.98] backdrop-blur-2xl border border-white/[0.11] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.92)] p-1.5 z-50 animate-fade-in">
+              {LANGUAGE_OPTIONS.map((opt) => {
+                const selected = opt.code === language;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => {
+                      onSelectLanguage(opt.code);
+                      setLangMenuOpen(false);
+                    }}
+                    className={`w-full py-1.5 px-2.5 rounded-xl flex items-center justify-between gap-2 text-[12.5px] transition-colors ${
+                      selected
+                        ? 'bg-[#ff3b5c]/20 text-[#ff8fa2] font-semibold'
+                        : 'text-zinc-300 hover:bg-white/[0.07] hover:text-white'
+                    }`}
+                  >
+                    <span className="truncate">{opt.nativeName}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-[10.5px] text-zinc-500 uppercase">
+                        {opt.short}
+                      </span>
+                      {selected && <Check className="w-3.5 h-3.5 text-[#ff5b76]" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* History Pill */}

@@ -13,7 +13,7 @@ import type {
   UpdateInfo,
   VideoInfo,
 } from '../electron/types';
-import { translations } from './i18n/translations';
+import { getLanguageOption, getTranslations } from './i18n/translations';
 import { ActionDock, type StudioMode } from './components/ActionDock';
 import { HistoryDrawer } from './components/HistoryDrawer';
 import { RangeTimeline } from './components/RangeTimeline';
@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('1.1.0');
+  const [appVersion, setAppVersion] = useState('1.2.0');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -88,7 +88,13 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const t = translations[settings.language];
+  const t = getTranslations(settings.language);
+  const langOption = getLanguageOption(settings.language);
+
+  useEffect(() => {
+    document.documentElement.lang = settings.language;
+    document.documentElement.dir = langOption.rtl ? 'rtl' : 'ltr';
+  }, [settings.language, langOption.rtl]);
 
   const showToast = useCallback((text: string, tone: 'normal' | 'error' = 'normal') => {
     setToast({ text, tone });
