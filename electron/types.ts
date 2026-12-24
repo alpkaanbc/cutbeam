@@ -154,11 +154,28 @@ export interface EngineStatus {
   error?: string;
 }
 
+export type UpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'up-to-date'
+  | 'error';
+
 export interface UpdateInfo {
+  status: UpdateStatus;
   currentVersion: string;
   latestVersion: string;
   releaseUrl: string;
   hasUpdate: boolean;
+  assetName?: string | null;
+  assetSize?: number | null;
+  downloadUrl?: string | null;
+  canAutoInstall?: boolean;
+  downloadPercent?: number;
+  downloadedPath?: string | null;
+  error?: string | null;
 }
 
 export interface AppSettings {

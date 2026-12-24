@@ -27,11 +27,16 @@ const api = {
   },
   app: {
     getVersion: () => ipcRenderer.invoke('app:version') as Promise<string>,
+    getUpdateState: () => ipcRenderer.invoke('app:update-state') as Promise<UpdateInfo>,
     checkUpdate: () => ipcRenderer.invoke('app:check-update') as Promise<UpdateInfo>,
-    onUpdateAvailable: (cb: (info: UpdateInfo) => void) => {
+    downloadUpdate: () => ipcRenderer.invoke('app:download-update') as Promise<UpdateInfo>,
+    cancelUpdateDownload: () => ipcRenderer.invoke('app:cancel-update-download') as Promise<boolean>,
+    installUpdate: () =>
+      ipcRenderer.invoke('app:install-update') as Promise<{ launched: boolean; mode: string }>,
+    onUpdateStatus: (cb: (info: UpdateInfo) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, info: UpdateInfo) => cb(info);
-      ipcRenderer.on('app:update-available', listener);
-      return () => ipcRenderer.removeListener('app:update-available', listener);
+      ipcRenderer.on('app:update-status', listener);
+      return () => ipcRenderer.removeListener('app:update-status', listener);
     },
   },
   engine: {

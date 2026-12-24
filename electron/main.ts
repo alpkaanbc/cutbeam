@@ -15,7 +15,7 @@ import { clipEngine } from './services/clipEngine';
 import { copyFileToClipboard, uploadAndShareClip } from './services/shareService';
 import { appStore } from './services/store';
 import { streamProxy } from './services/streamProxy';
-import { checkForAppUpdate, getCutbeamVersion } from './services/updateService';
+import { appUpdater, getCutbeamVersion } from './services/updateService';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -94,9 +94,17 @@ function registerIpcHandlers(): void {
     return mainWindow?.isMaximized() ?? false;
   });
 
-  // App info & lightweight GitHub update checker (~2 KB)
+  // App info & in-app GitHub Releases updater
   ipcMain.handle('app:version', () => getCutbeamVersion());
-  ipcMain.handle('app:check-update', () => checkForAppUpdate());
+  ipcMain.handle('app:update-state', () => appUpdater.getState());
+  ipcMain.handle('app:check-update', () => appUpdater.checkForUpdate());
+  ipcMain.handle('app:download-update', () => appUpdater.downloadUpdate());
+  ipcMain.handle('app:cancel-update-download', () => appUpdater.cancelDownload());
+  ipcMain.handle('app:install-update', () => appUpdater.installAndRestart());
+
+  appUpdater.onStatus((info) => {
+    mainWindow?.webContents.send('app:update-status', info);
+  });
 
   // Engine management
   ipcMain.handle('engine:status', async () => {
@@ -277,16 +285,13 @@ app.whenReady().then(async () => {
     console.warn('[binManager] Background yt-dlp init failed:', err);
   });
 
-  // Lightweight silent GitHub Release check (~2 KB) 2.5s after launch
-  setTimeout(() => {
-    checkForAppUpdate()
-      .then((info) => {
-        if (info.hasUpdate) {
-          mainWindow?.webContents.send('app:update-available', info);
-        }
-      })
-      .catch(() => {});
-  }, 2500);
+  // Lightweight silent GitHub Release check (~2 KB) 2.5s after launch + every 30 min
+  const runSilentUpdateCheck = () => {
+    appUpdater.checkForUpdate().catch(() => {});
+  };
+  setTimeout(runSilentUpdateCheck, 2500);
+  const updateInterval = setInterval(runSilentUpdateCheck, 30 * 60 * 1000);
+  updateInterval.unref();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

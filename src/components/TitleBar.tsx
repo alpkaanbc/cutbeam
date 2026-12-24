@@ -5,9 +5,11 @@ import {
   ChevronDown,
   Clock,
   Copy,
+  Download,
   Globe,
   Loader2,
   Minus,
+  RotateCw,
   Settings,
   Square,
   X,
@@ -30,6 +32,9 @@ interface TitleBarProps {
   showHomeClick: boolean;
   engineStatus: EngineStatus | null;
   updateInfo: UpdateInfo | null;
+  onDownloadUpdate: () => void;
+  onCancelUpdateDownload: () => void;
+  onInstallUpdate: () => void;
   isMaximized: boolean;
 }
 
@@ -44,6 +49,9 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   showHomeClick,
   engineStatus,
   updateInfo,
+  onDownloadUpdate,
+  onCancelUpdateDownload,
+  onInstallUpdate,
   isMaximized,
 }) => {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
@@ -111,17 +119,78 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           </div>
         )}
 
-        {updateInfo?.hasUpdate && (
+        {updateInfo?.hasUpdate && updateInfo.status === 'ready' && (
+          <button
+            type="button"
+            onClick={onInstallUpdate}
+            data-testid="update-btn-restart"
+            className="h-8 px-3 rounded-full bg-gradient-to-r from-[#ff3b5c] to-[#ff6b4a] hover:brightness-110 text-white text-[12px] font-semibold flex items-center gap-1.5 shadow-[0_0_16px_rgba(255,59,92,0.45)] transition-all active:scale-[0.98] animate-fade-in"
+            title={`v${updateInfo.latestVersion}`}
+          >
+            <RotateCw className="w-3.5 h-3.5" />
+            <span>{t.restartToUpdate}</span>
+          </button>
+        )}
+
+        {updateInfo?.hasUpdate && updateInfo.status === 'downloading' && (
+          <div
+            data-testid="update-btn-downloading"
+            className="relative h-8 pl-3 pr-1.5 rounded-full bg-emerald-500/12 border border-emerald-500/35 text-[12px] font-medium text-emerald-200 flex items-center gap-1.5 overflow-hidden animate-fade-in"
+            title={`v${updateInfo.latestVersion}`}
+          >
+            <div
+              style={{ width: `${Math.max(4, updateInfo.downloadPercent || 0)}%` }}
+              className="absolute inset-y-0 left-0 bg-emerald-500/25 transition-all duration-200 pointer-events-none"
+            />
+            <Loader2 className="relative w-3.5 h-3.5 animate-spin text-emerald-300" />
+            <span className="relative font-mono text-[11.5px] tabular-nums">
+              {t.updateDownloading} {updateInfo.downloadPercent ?? 0}%
+            </span>
+            <button
+              type="button"
+              onClick={onCancelUpdateDownload}
+              className="relative w-5 h-5 rounded-full hover:bg-white/15 flex items-center justify-center text-emerald-200/80 hover:text-white transition-colors"
+              title={t.cancel}
+              aria-label={t.cancel}
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+
+        {updateInfo?.hasUpdate && updateInfo.status === 'error' && (
           <button
             type="button"
             onClick={() => window.cutbeam.shell.openExternal(updateInfo.releaseUrl)}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11.5px] font-medium text-emerald-300 transition-colors animate-fade-in"
-            title={`${t.updateAvailable}: v${updateInfo.latestVersion}`}
+            data-testid="update-btn-error"
+            className="h-8 px-3 rounded-full bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-[12px] font-medium text-amber-200 flex items-center gap-1.5 transition-colors animate-fade-in"
+            title={updateInfo.error || updateInfo.releaseUrl}
           >
-            <span>v{updateInfo.latestVersion}</span>
-            <ArrowUpRight className="w-3 h-3" />
+            <span>{t.updateFailed}</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
         )}
+
+        {updateInfo?.hasUpdate &&
+          updateInfo.status !== 'ready' &&
+          updateInfo.status !== 'downloading' &&
+          updateInfo.status !== 'error' && (
+            <button
+              type="button"
+              onClick={onDownloadUpdate}
+              data-testid="update-btn-available"
+              className="h-8 px-3 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[12px] font-semibold text-emerald-300 hover:text-emerald-200 flex items-center gap-1.5 transition-all active:scale-[0.98] animate-fade-in"
+              title={`${t.updateAvailable}: v${updateInfo.latestVersion}`}
+            >
+              {updateInfo.canAutoInstall ? (
+                <Download className="w-3.5 h-3.5" />
+              ) : (
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              )}
+              <span>{t.updateAvailable}</span>
+              <span className="font-mono text-[11px] opacity-85">v{updateInfo.latestVersion}</span>
+            </button>
+          )}
       </div>
 
       {/* Right: Sleek Language Picker, Utility Pills & Window Controls */}

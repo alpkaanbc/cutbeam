@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, Check, FolderOpen, Loader2, RefreshCw, X } from 'lucide-react';
+import { ArrowUpRight, Check, Download, FolderOpen, Loader2, RefreshCw, RotateCw, X } from 'lucide-react';
 import type {
   AppSettings,
   ClipQuality,
@@ -21,6 +21,8 @@ interface SettingsModalProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onUpdateEngine: () => Promise<void>;
   onCheckUpdate: () => Promise<void>;
+  onDownloadUpdate: () => void;
+  onInstallUpdate: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -34,6 +36,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateSettings,
   onUpdateEngine,
   onCheckUpdate,
+  onDownloadUpdate,
+  onInstallUpdate,
 }) => {
   const [updatingEngine, setUpdatingEngine] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -303,22 +307,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center justify-between gap-3 pt-1">
               <span className="text-[11.5px] font-mono text-zinc-500">Cutbeam v{appVersion}</span>
               {updateInfo?.hasUpdate ? (
-                <button
-                  type="button"
-                  onClick={() => window.cutbeam.shell.openExternal(updateInfo.releaseUrl)}
-                  className="h-7 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11.5px] font-medium text-emerald-300 flex items-center gap-1 transition-colors"
-                >
-                  <span>v{updateInfo.latestVersion}</span>
-                  <ArrowUpRight className="w-3 h-3" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {updateInfo.status === 'ready' ? (
+                    <button
+                      type="button"
+                      onClick={onInstallUpdate}
+                      className="h-7.5 py-1 px-2.5 rounded-lg bg-gradient-to-r from-[#ff3b5c] to-[#ff6b4a] hover:brightness-110 text-[11.5px] font-semibold text-white flex items-center gap-1.5 transition-all"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      <span>{t.restartToUpdate}</span>
+                    </button>
+                  ) : updateInfo.status === 'downloading' ? (
+                    <span className="h-7.5 py-1 px-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-[11.5px] font-mono text-emerald-300 flex items-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>
+                        {t.updateDownloading} {updateInfo.downloadPercent ?? 0}%
+                      </span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onDownloadUpdate}
+                      className="h-7.5 py-1 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11.5px] font-medium text-emerald-300 flex items-center gap-1.5 transition-colors"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>
+                        {t.updateAvailable} v{updateInfo.latestVersion}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => window.cutbeam.shell.openExternal(updateInfo.releaseUrl)}
+                    className="h-7 w-7 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors"
+                    title="GitHub Releases"
+                    aria-label="GitHub Releases"
+                  >
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
                   onClick={handleCheckUpdate}
-                  disabled={checkingUpdate}
+                  disabled={checkingUpdate || updateInfo?.status === 'checking'}
                   className="h-7 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] text-[11.5px] text-zinc-400 hover:text-zinc-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
                 >
-                  {checkingUpdate && <Loader2 className="w-3 h-3 animate-spin" />}
+                  {(checkingUpdate || updateInfo?.status === 'checking') && (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  )}
                   <span>{t.checkUpdate}</span>
                 </button>
               )}

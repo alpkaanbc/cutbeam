@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('1.2.0');
+  const [appVersion, setAppVersion] = useState('1.3.0');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -112,7 +112,8 @@ export default function App() {
       window.cutbeam.engine.getStatus(),
       window.cutbeam.window.isMaximized(),
       window.cutbeam.app.getVersion(),
-    ]).then(([s, h, e, max, ver]) => {
+      window.cutbeam.app.getUpdateState(),
+    ]).then(([s, h, e, max, ver, upd]) => {
       if (!mounted) return;
       setSettings(s);
       setQuality(s.defaultQuality);
@@ -120,11 +121,14 @@ export default function App() {
       setEngineStatus(e);
       setIsMaximized(max);
       setAppVersion(ver);
+      if (upd.hasUpdate || upd.status !== 'idle') {
+        setUpdateInfo(upd);
+      }
     });
 
     const offMax = window.cutbeam.window.onMaximizedChange(setIsMaximized);
     const offEngine = window.cutbeam.engine.onStatusChange(setEngineStatus);
-    const offUpdate = window.cutbeam.app.onUpdateAvailable(setUpdateInfo);
+    const offUpdate = window.cutbeam.app.onUpdateStatus(setUpdateInfo);
     const offProgress = window.cutbeam.clip.onProgress((p) => {
       activeJobIdRef.current = p.jobId;
       setProgress(p);
@@ -646,6 +650,22 @@ export default function App() {
     }
   };
 
+  const handleDownloadUpdate = useCallback(async () => {
+    const res = await window.cutbeam.app.downloadUpdate();
+    setUpdateInfo(res);
+    if (res.status === 'error') {
+      showToast(t.updateFailed, 'error');
+    }
+  }, [showToast, t.updateFailed]);
+
+  const handleCancelUpdateDownload = useCallback(async () => {
+    await window.cutbeam.app.cancelUpdateDownload();
+  }, []);
+
+  const handleInstallUpdate = useCallback(async () => {
+    await window.cutbeam.app.installUpdate();
+  }, []);
+
   return (
     <div
       onDragEnter={handleDragEnter}
@@ -665,6 +685,9 @@ export default function App() {
         showHomeClick={Boolean(video) && !busy}
         engineStatus={engineStatus}
         updateInfo={updateInfo}
+        onDownloadUpdate={handleDownloadUpdate}
+        onCancelUpdateDownload={handleCancelUpdateDownload}
+        onInstallUpdate={handleInstallUpdate}
         isMaximized={isMaximized}
       />
 
@@ -963,6 +986,8 @@ export default function App() {
             info.hasUpdate ? `${t.updateAvailable}: v${info.latestVersion}` : t.upToDate,
           );
         }}
+        onDownloadUpdate={handleDownloadUpdate}
+        onInstallUpdate={handleInstallUpdate}
       />
     </div>
   );

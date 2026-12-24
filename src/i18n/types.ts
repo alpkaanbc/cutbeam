@@ -77,6 +77,9 @@ export interface Translations {
   checkUpdate: string;
   upToDate: string;
   updateAvailable: string;
+  updateDownloading: string;
+  restartToUpdate: string;
+  updateFailed: string;
   ready: string;
   close: string;
   verticalHint: string;
