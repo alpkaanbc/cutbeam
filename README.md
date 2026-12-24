@@ -38,21 +38,21 @@ Most social media downloaders are ad-ridden websites packed with popups, waterma
 
 > **Supported Platforms:** YouTube &amp; Shorts · Instagram Reels &amp; Posts · X (Twitter) · TikTok · Reddit · Twitch · Kick · Vimeo · Facebook · Threads · Bluesky · Dailymotion · Bilibili · Streamable · SoundCloud &amp; **1,000+ more** via `yt-dlp`.
 
-| 1. Download Full Videos | 2. Clip Exact Moments | 3. Share in One Click |
+| 1. Download Full Videos (1,000+ Sites) | 2. Clip Exact Moments (YouTube) | 3. Share in One Click (YouTube) |
 | --- | --- | --- |
-| Save complete videos from any supported platform as **MP4** (`Max` / `4K` / `1080p` / `720p` / `480p` / `360p` / `240p` / `144p`) or full **MP3** with embedded cover art &amp; ID3 tags. | Cut frame-accurate clips directly from media streams without downloading entire videos — export as **MP4**, **MP3**, or **GIF**, in original aspect or **9:16 Vertical**. | Generate a clean **watchable video link** (**Videy** / **Gofile**), copy the file straight to your clipboard (`Ctrl+V` into Discord/WhatsApp/Telegram), or post via **Discord Webhook**. |
+| Save complete videos from **YouTube, Instagram, X, TikTok, Reddit &amp; 1,000+ sites** as **MP4** (`Max` / `4K` / `1080p` / `720p` / `480p` / `360p` / `240p` / `144p`) or full **MP3** with embedded cover art &amp; ID3 tags. | Cut frame-accurate YouTube clips directly from cached DASH streams without downloading the full video — export as **MP4**, **MP3**, or **GIF**, in **16:9** or **9:16 Vertical**. | Generate a clean **watchable video link** (**Videy** / **Gofile**), copy the clip straight to your clipboard (`Ctrl+V` into Discord/WhatsApp/Telegram), or post via **Discord Webhook**. |
 
 ---
 
 ## Features
 
 ### Multi-Platform Full Video Downloader
-- **Paste Any Link:** Works seamlessly across YouTube, Instagram, X, TikTok, Reddit, Twitch, Vimeo, Facebook, and 1,000+ sites with automatic platform detection and portrait (`9:16`) video handling.
+- **Paste Any Link:** Paste a link from Instagram, X, TikTok, Reddit, Twitch, Vimeo, Facebook, or 1,000+ other sites and Cutbeam opens straight into **Full Video Download** mode automatically — zero unnecessary steps.
 - **Every Resolution (`144p` to `4K / Max`):** Pick exact quality with **live estimated file sizes** (`KB` / `MB` / `GB`) before downloading.
 - **Fast Stream-Copy Downloads:** Concurrent fragment downloading with zero unnecessary re-encoding, plus a remembered Full Video save folder.
 - **Full Audio MP3:** High-quality `192 kbps` MP3 with embedded thumbnail cover art and ID3 title/artist metadata.
 
-### Precision Video Clipper
+### Precision Video Clipper (YouTube)
 - **Ad-Free Live Preview &amp; Hover Thumbnails:** Local loopback HTTP Range proxy (with full CDN Referer/Cookie forwarding) plays videos smoothly inside the app; hovering the timeline reveals storyboard frame previews.
 - **Timeline + Manual Typing + Presets:** Drag start/end handles, slide the entire window, type `MM:SS` / `HH:MM:SS` directly (with smart auto-range shifting), snap to `15s` / `30s` / `60s` presets, or double-click chapter markers.
 - **Power Tools Without Clutter:** Optional **9:16 Vertical** Shorts/Reels crop (with live guide overlay), **Mute** (skips audio download), **Discord `<10 MB`** smart compression, **CC Burn-in Subtitles**, and inline **custom file naming**.

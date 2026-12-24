@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('2.0.0');
+  const [appVersion, setAppVersion] = useState('2.0.1');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -212,14 +212,22 @@ export default function App() {
 
       try {
         const info = await window.cutbeam.video.fetch(valid);
+        const supportsClip = info.platform === 'YouTube';
         setVideo(info);
         setUrlInput(info.url);
         setCurrentTime(0);
         setStartTime(0);
         setEndTime(Math.min(info.duration, Math.max(10, Math.min(30, info.duration))));
         setIsPlaying(false);
-        if (info.isVertical) {
+        if (!supportsClip) {
+          setMode('full');
+          if (format === 'gif') setFormat('mp4');
+          setQuality('best');
           setAspect('original');
+        } else {
+          setMode('clip');
+          setQuality(settings.defaultQuality);
+          if (info.isVertical) setAspect('original');
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -233,7 +241,7 @@ export default function App() {
         setLoadingVideo(false);
       }
     },
-    [t.invalidUrl],
+    [t.invalidUrl, format, settings.defaultQuality],
   );
 
   // Drag & Drop handlers for dropping YouTube URLs straight onto Cutbeam window
@@ -652,6 +660,7 @@ export default function App() {
 
   const handleSwitchMode = (nextMode: StudioMode) => {
     if (busy) return;
+    if (nextMode === 'clip' && video && video.platform !== 'YouTube') return;
     setMode(nextMode);
     setLastResult(null);
     setLastNotice(null);
@@ -776,35 +785,37 @@ export default function App() {
               </div>
             </div>
 
-            {/* Clean Mode Switcher: Klip vs Tam Video */}
-            <div className="flex items-center h-9 p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.08] shrink-0">
-              <button
-                type="button"
-                onClick={() => handleSwitchMode('clip')}
-                disabled={busy}
-                className={`h-7.5 py-1 px-3 rounded-[9px] text-[12px] font-medium flex items-center gap-1.5 transition-all ${
-                  mode === 'clip'
-                    ? 'bg-[#ff3b5c] text-white shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                <Scissors className="w-3.5 h-3.5" />
-                <span>{t.modeClip}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSwitchMode('full')}
-                disabled={busy}
-                className={`h-7.5 py-1 px-3 rounded-[9px] text-[12px] font-medium flex items-center gap-1.5 transition-all ${
-                  mode === 'full'
-                    ? 'bg-[#ff3b5c] text-white shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                <Film className="w-3.5 h-3.5" />
-                <span>{t.modeFullVideo}</span>
-              </button>
-            </div>
+            {/* Clean Mode Switcher: Clip vs Full Video (YouTube only; social platforms go straight to Full Video) */}
+            {video.platform === 'YouTube' && (
+              <div className="flex items-center h-9 p-0.5 rounded-xl bg-white/[0.04] border border-white/[0.08] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchMode('clip')}
+                  disabled={busy}
+                  className={`h-7.5 py-1 px-3 rounded-[9px] text-[12px] font-medium flex items-center gap-1.5 transition-all ${
+                    mode === 'clip'
+                      ? 'bg-[#ff3b5c] text-white shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  <span>{t.modeClip}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchMode('full')}
+                  disabled={busy}
+                  className={`h-7.5 py-1 px-3 rounded-[9px] text-[12px] font-medium flex items-center gap-1.5 transition-all ${
+                    mode === 'full'
+                      ? 'bg-[#ff3b5c] text-white shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span>{t.modeFullVideo}</span>
+                </button>
+              </div>
+            )}
 
             {/* Subtle Quick Link Paste Box */}
             <form

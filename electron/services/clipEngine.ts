@@ -1564,17 +1564,52 @@ class ClipEngine {
         customClean || req.format === 'mp3' || req.quality === 'best' ? '' : ` [${req.quality}p]`;
       const finalPath = getUniqueOutputPath(req.outputDir, `${safeTitle}${qualTag}`, req.format);
 
-      const ytdlpArgs: string[] = [
-        '--no-warnings',
-        '--no-playlist',
-        '--newline',
-        '--concurrent-fragments',
-        '4',
-        '--ffmpeg-location',
-        ffmpegPath,
-        ...jsArgs,
-        ...cookieArgs,
-      ];
+      const buildDownloadArgs = (withCookies: boolean): string[] => {
+        const args: string[] = [
+          '--no-warnings',
+          '--no-playlist',
+          '--newline',
+          '--concurrent-fragments',
+          '4',
+          '--ffmpeg-location',
+          ffmpegPath,
+          ...jsArgs,
+          ...(withCookies ? cookieArgs : []),
+        ];
+
+        if (req.format === 'mp3') {
+          args.push(
+            '-f',
+            'bestaudio/best',
+            '-x',
+            '--audio-format',
+            'mp3',
+            '--audio-quality',
+            '192K',
+            '-o',
+            coverPath ? tempMp3 : finalPath,
+            req.url,
+          );
+        } else {
+          const heightCap = QUALITY_HEIGHT_MAP[req.quality];
+          const formatExpr = heightCap
+            ? `bestvideo[height<=${heightCap}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[height<=${heightCap}]+bestaudio/best[height<=${heightCap}]/best`
+            : `bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo+bestaudio/best`;
+
+          args.push(
+            '-f',
+            formatExpr,
+            '--merge-output-format',
+            'mp4',
+            '--remux-video',
+            'mp4',
+            '-o',
+            finalPath,
+            req.url,
+          );
+        }
+        return args;
+      };
 
       let coverPath: string | null = null;
       const tempMp3 = path.join(req.outputDir, `.cutbeam-full-${jobId}.mp3`);
@@ -1583,25 +1618,6 @@ class ClipEngine {
         if (coverPath) {
           jobState.tempFiles.push(coverPath, tempMp3);
         }
-        ytdlpArgs.push(
-          '-f',
-          'bestaudio/best',
-          '-x',
-          '--audio-format',
-          'mp3',
-          '--audio-quality',
-          '192K',
-          '-o',
-          coverPath ? tempMp3 : finalPath,
-          req.url,
-        );
-      } else {
-        const heightCap = QUALITY_HEIGHT_MAP[req.quality];
-        const formatExpr = heightCap
-          ? `bestvideo[height<=${heightCap}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[height<=${heightCap}]+bestaudio/best[height<=${heightCap}]/best`
-          : `bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo+bestaudio/best`;
-
-        ytdlpArgs.push('-f', formatExpr, '--merge-output-format', 'mp4', '-o', finalPath, req.url);
       }
 
       emit({ stage: 'downloading', percent: 6 });
@@ -1641,9 +1657,33 @@ class ClipEngine {
         }
       };
 
-      await runCommandWithOutput(ytdlpPath, ytdlpArgs, parseLine, parseLine, (child) => {
-        jobState.child = child;
-      });
+      try {
+        await runCommandWithOutput(
+          ytdlpPath,
+          buildDownloadArgs(cookieArgs.length > 0),
+          parseLine,
+          parseLine,
+          (child) => {
+            jobState.child = child;
+          },
+        );
+      } catch (err) {
+        if (jobState.cancelled) throw new Error('CANCELLED');
+        // Gracefully retry without browser cookies if browser DB is locked
+        if (cookieArgs.length > 0) {
+          await runCommandWithOutput(
+            ytdlpPath,
+            buildDownloadArgs(false),
+            parseLine,
+            parseLine,
+            (child) => {
+              jobState.child = child;
+            },
+          );
+        } else {
+          throw err;
+        }
+      }
 
       if (jobState.cancelled) throw new Error('CANCELLED');
 
