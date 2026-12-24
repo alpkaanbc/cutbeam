@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { ArrowRight, Clipboard, Link2, Loader2, Sparkles } from 'lucide-react';
 import type { Translations } from '../i18n/translations';
-import { extractYouTubeUrl } from '../utils/time';
+import { extractVideoUrl } from '../utils/time';
 
 interface UrlStageProps {
   t: Translations;
@@ -31,7 +31,7 @@ export const UrlStage: React.FC<UrlStageProps> = ({
       const text = await window.cutbeam.clipboard.readText();
       if (!text) return;
       onInputChange(text.trim());
-      const valid = extractYouTubeUrl(text);
+      const valid = extractVideoUrl(text);
       if (valid) {
         onSubmitUrl(valid);
       } else {
@@ -44,7 +44,7 @@ export const UrlStage: React.FC<UrlStageProps> = ({
 
   const handleInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     const pasted = e.clipboardData.getData('text');
-    const valid = extractYouTubeUrl(pasted);
+    const valid = extractVideoUrl(pasted);
     if (valid) {
       e.preventDefault();
       onInputChange(valid);
@@ -152,6 +152,12 @@ export const UrlStage: React.FC<UrlStageProps> = ({
         {!loading && error && (
           <div className="px-3.5 py-1.5 rounded-full bg-red-500/10 border border-red-500/25 text-[12.5px] text-red-300 animate-slide-up max-w-[540px] truncate">
             {error}
+          </div>
+        )}
+
+        {!loading && !error && !clipboardSuggestion && (
+          <div className="text-[11.5px] text-zinc-600 tracking-wide select-none">
+            YouTube · Instagram · X · TikTok · Reddit · 1,000+
           </div>
         )}
 

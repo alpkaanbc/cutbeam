@@ -21,7 +21,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TitleBar } from './components/TitleBar';
 import { UrlStage } from './components/UrlStage';
 import { VideoPreview } from './components/VideoPreview';
-import { buildTimestampLink, extractYouTubeUrl } from './utils/time';
+import { buildTimestampLink, extractClipboardVideoUrl, extractVideoUrl } from './utils/time';
 
 const DEFAULT_SETTINGS: AppSettings = {
   language: 'tr',
@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('1.3.0');
+  const [appVersion, setAppVersion] = useState('2.0.0');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -166,12 +166,12 @@ export default function App() {
     };
   }, []);
 
-  // Auto-detect YouTube URL on clipboard when window focuses (landing screen)
+  // Auto-detect video URL on clipboard when window focuses (landing screen)
   const checkClipboard = useCallback(async () => {
     if (!settings.autoDetectClipboard || video || loadingVideo) return;
     try {
       const text = await window.cutbeam.clipboard.readText();
-      const found = extractYouTubeUrl(text);
+      const found = extractClipboardVideoUrl(text);
       if (found && found !== urlInput) {
         setClipboardSuggestion(found);
       }
@@ -194,7 +194,7 @@ export default function App() {
 
   const handleLoadUrl = useCallback(
     async (rawUrl: string) => {
-      const valid = extractYouTubeUrl(rawUrl);
+      const valid = extractVideoUrl(rawUrl);
       if (!valid) {
         setVideoError(t.invalidUrl);
         return;
@@ -218,9 +218,17 @@ export default function App() {
         setStartTime(0);
         setEndTime(Math.min(info.duration, Math.max(10, Math.min(30, info.duration))));
         setIsPlaying(false);
+        if (info.isVertical) {
+          setAspect('original');
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        setVideoError(msg.replace(/^Error:\s*/i, '').slice(0, 140));
+        setVideoError(
+          msg
+            .replace(/^Error invoking remote method '[^']+':\s*/i, '')
+            .replace(/^Error:\s*/i, '')
+            .slice(0, 150),
+        );
       } finally {
         setLoadingVideo(false);
       }
@@ -262,7 +270,7 @@ export default function App() {
       .find((l) => l && !l.startsWith('#'));
 
     if (!firstLine) return;
-    const valid = extractYouTubeUrl(firstLine);
+    const valid = extractVideoUrl(firstLine);
     if (valid) {
       setUrlInput(valid);
       handleLoadUrl(valid);
@@ -328,7 +336,7 @@ export default function App() {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !isTyping && !settingsOpen) {
         window.cutbeam.clipboard.readText().then((txt) => {
-          const valid = extractYouTubeUrl(txt);
+          const valid = extractVideoUrl(txt);
           if (valid && !busy) {
             setUrlInput(valid);
             handleLoadUrl(valid);
@@ -409,6 +417,7 @@ export default function App() {
           record = await window.cutbeam.clip.create({
             url: video.url,
             videoId: video.id,
+            platform: video.platform,
             title: video.title,
             channel: video.channel,
             customFileName: customFileName.trim() || undefined,
@@ -519,6 +528,7 @@ export default function App() {
       const record = await window.cutbeam.video.downloadFull({
         url: video.url,
         videoId: video.id,
+        platform: video.platform,
         title: video.title,
         channel: video.channel,
         customFileName: customFileName.trim() || undefined,
@@ -614,7 +624,7 @@ export default function App() {
 
   const handleCopyTimestampLink = useCallback(async () => {
     if (!video) return;
-    const url = buildTimestampLink(video.id, startTime);
+    const url = buildTimestampLink(video, startTime);
     await window.cutbeam.clipboard.writeText(url);
     showToast(t.copiedLink);
   }, [video, startTime, t.copiedLink, showToast]);
@@ -755,7 +765,15 @@ export default function App() {
                   <Pencil className="w-3 h-3 text-zinc-500 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                 </button>
               )}
-              <div className="text-[11.5px] text-zinc-500 truncate mt-0.5">{video.channel}</div>
+              <div className="text-[11.5px] text-zinc-500 truncate mt-0.5 flex items-center gap-1.5">
+                <span className="text-zinc-400 font-medium shrink-0">{video.platform}</span>
+                {video.channel && video.channel !== video.platform && (
+                  <>
+                    <span className="text-zinc-600">·</span>
+                    <span className="truncate">{video.channel}</span>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Clean Mode Switcher: Klip vs Tam Video */}
@@ -807,7 +825,7 @@ export default function App() {
                 onChange={(e) => setUrlInput(e.target.value)}
                 onPaste={(e) => {
                   const pasted = e.clipboardData.getData('text');
-                  const valid = extractYouTubeUrl(pasted);
+                  const valid = extractVideoUrl(pasted);
                   if (valid && !busy) {
                     e.preventDefault();
                     setUrlInput(valid);

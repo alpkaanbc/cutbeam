@@ -55,6 +55,8 @@ export interface SubtitleTrack {
 export interface VideoInfo {
   id: string;
   url: string;
+  platform: string;
+  isVertical: boolean;
   title: string;
   channel: string;
   duration: number;
@@ -82,6 +84,7 @@ export interface VideoFormatsUpdate {
 export interface ClipRequest {
   url: string;
   videoId: string;
+  platform?: string;
   title: string;
   channel?: string;
   customFileName?: string;
@@ -100,10 +103,11 @@ export interface ClipRequest {
 export interface FullVideoRequest {
   url: string;
   videoId: string;
+  platform?: string;
   title: string;
   channel?: string;
   customFileName?: string;
-  thumbnail: string;
+  thumbnail?: string;
   duration: number;
   format: 'mp4' | 'mp3';
   quality: ClipQuality;

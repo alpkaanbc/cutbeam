@@ -1,3 +1,5 @@
+import type { VideoInfo } from '../../electron/types';
+
 export function formatTime(seconds: number, forceHours = false): string {
   const safe = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
   const h = Math.floor(safe / 3600);
@@ -72,21 +74,78 @@ export function getFolderShortName(dirPath: string): string {
   return parts[parts.length - 1] || cleaned;
 }
 
-const YOUTUBE_REGEX =
-  /^(?:https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i;
+const KNOWN_VIDEO_HOST_REGEX =
+  /(?:^|\.)(?:youtube\.com|youtu\.be|instagram\.com|x\.com|twitter\.com|tiktok\.com|reddit\.com|redd\.it|twitch\.tv|kick\.com|vimeo\.com|facebook\.com|fb\.watch|threads\.net|threads\.com|bsky\.app|dailymotion\.com|dai\.ly|bilibili\.com|b23\.tv|streamable\.com|pinterest\.com|pin\.it|rumble\.com|soundcloud\.com)$/i;
 
-export function extractYouTubeUrl(text: string): string | null {
+/**
+ * Extracts and validates any HTTP/HTTPS video URL (YouTube, Instagram, X, TikTok, Reddit & 1,000+ yt-dlp sites).
+ */
+export function extractVideoUrl(text: string): string | null {
   const trimmed = text.trim();
-  if (!trimmed) return null;
-  const match = trimmed.match(YOUTUBE_REGEX);
-  if (!match) return null;
-  if (!/^https?:\/\//i.test(trimmed)) {
-    return `https://${trimmed}`;
+  if (!trimmed || /\s/.test(trimmed)) return null;
+
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    // Allow protocol-less pasted social links like "x.com/..." or "youtu.be/..."
+    if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S+/i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else {
+      return null;
+    }
   }
-  return trimmed;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return null;
+    if (parsed.hostname === 'localhost' || /^127\.|^10\.|^192\.168\./.test(parsed.hostname)) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
-export function buildTimestampLink(videoId: string, startSeconds: number): string {
+/**
+ * Conservative clipboard auto-detector: only suggests known social/video platforms
+ * so ordinary web links in the clipboard never clutter the landing screen.
+ */
+export function extractClipboardVideoUrl(text: string): string | null {
+  const url = extractVideoUrl(text);
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (!KNOWN_VIDEO_HOST_REGEX.test(parsed.hostname)) return null;
+    if (!parsed.pathname || parsed.pathname === '/') return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+export function buildTimestampLink(
+  video: Pick<VideoInfo, 'id' | 'url' | 'platform'>,
+  startSeconds: number,
+): string {
   const t = Math.max(0, Math.floor(startSeconds));
-  return t > 0 ? `https://youtu.be/${videoId}?t=${t}` : `https://youtu.be/${videoId}`;
+  if (video.platform === 'YouTube' && /^[A-Za-z0-9_-]{11}$/.test(video.id)) {
+    return t > 0 ? `https://youtu.be/${video.id}?t=${t}` : `https://youtu.be/${video.id}`;
+  }
+  if (video.platform === 'Vimeo' && t > 0) {
+    return `${video.url.replace(/#.*$/, '')}#t=${t}s`;
+  }
+  if (video.platform === 'Twitch' && t > 0) {
+    try {
+      const u = new URL(video.url);
+      const h = Math.floor(t / 3600);
+      const m = Math.floor((t % 3600) / 60);
+      const s = t % 60;
+      u.searchParams.set('t', `${h}h${m}m${s}s`);
+      return u.toString();
+    } catch {
+      return video.url;
+    }
+  }
+  return video.url;
 }

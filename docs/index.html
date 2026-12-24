@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cutbeam — Free Open-Source YouTube Downloader, Clipper &amp; Sharer for PC</title>
+    <title>Cutbeam — Free Open-Source Video Downloader, Clipper &amp; Sharer for PC</title>
     <meta
       name="description"
-      content="Minimalist, ad-free open-source desktop app to download full YouTube videos (144p–4K &amp; MP3), clip exact moments, and share watchable links in one click."
+      content="Minimalist, ad-free open-source desktop app to download full videos (144p–4K &amp; MP3), clip exact moments, and share watchable links from YouTube, Instagram, X, TikTok, Reddit &amp; 1,000+ sites."
     />
     <meta
       name="keywords"
-      content="youtube downloader, youtube clipper, yt-dlp gui, free youtube video downloader pc, clip youtube videos, mp4 mp3 gif, open source, windows, linux, cutbeam"
+      content="video downloader, social media video downloader, youtube downloader, tiktok downloader, instagram reels downloader, twitter x video downloader, reddit video downloader, video clipper, yt-dlp gui, mp4 mp3 gif, open source, windows, linux, cutbeam"
     />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="canonical" href="https://alpkaanbc.github.io/cutbeam/" />
@@ -18,10 +18,10 @@
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://alpkaanbc.github.io/cutbeam/" />
-    <meta property="og:title" content="Cutbeam — Download Full YouTube Videos, Clip Moments &amp; Share" />
+    <meta property="og:title" content="Cutbeam — Download Full Videos, Clip Moments &amp; Share" />
     <meta
       property="og:description"
-      content="Minimalist, free &amp; open-source desktop YouTube downloader and video clipper for Windows &amp; Linux. 144p–4K, MP4/MP3/GIF, 9:16 Shorts, 20 languages, and 1-click watch links."
+      content="Minimalist, free &amp; open-source desktop video downloader &amp; clipper for YouTube, Instagram, X, TikTok, Reddit &amp; 1,000+ sites. 144p–4K, MP4/MP3/GIF, 9:16 Shorts, 20 languages, and 1-click watch links."
     />
     <meta property="og:image" content="https://alpkaanbc.github.io/cutbeam/social-preview.png" />
     <meta property="og:image:width" content="1280" />
@@ -29,10 +29,10 @@
 
     <!-- X / Twitter Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Cutbeam — Download Full YouTube Videos, Clip Moments &amp; Share" />
+    <meta name="twitter:title" content="Cutbeam — Download Full Videos, Clip Moments &amp; Share" />
     <meta
       name="twitter:description"
-      content="Minimalist open-source YouTube downloader &amp; clipper for PC. No ads, no clutter — full videos, exact clips, and 1-click watch links."
+      content="Minimalist open-source video downloader &amp; clipper for YouTube, Instagram, X, TikTok, Reddit &amp; 1,000+ sites. No ads, no watermarks — full videos, exact clips, and 1-click watch links."
     />
     <meta name="twitter:image" content="https://alpkaanbc.github.io/cutbeam/social-preview.png" />
 
@@ -48,8 +48,8 @@
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://alpkaanbc.github.io/cutbeam/",
         "downloadUrl": "https://github.com/alpkaanbc/cutbeam/releases/latest",
-        "softwareVersion": "1.3.0",
-        "description": "Minimalist open-source desktop app to download full YouTube videos, clip exact moments, and share watchable links in one click."
+        "softwareVersion": "2.0.0",
+        "description": "Minimalist open-source desktop app to download full videos, clip exact moments, and share watchable links from YouTube, Instagram, X, TikTok, Reddit & 1,000+ sites."
       }
     </script>
 
@@ -191,7 +191,7 @@
       }
 
       .hero {
-        padding: 76px 0 42px;
+        padding: 72px 0 36px;
         text-align: center;
       }
 
@@ -222,7 +222,7 @@
         font-weight: 800;
         letter-spacing: -0.035em;
         line-height: 1.08;
-        max-width: 820px;
+        max-width: 840px;
         margin: 0 auto 20px;
       }
 
@@ -235,8 +235,33 @@
       .hero-sub {
         color: var(--muted);
         font-size: clamp(15.5px, 2vw, 18.5px);
-        max-width: 660px;
-        margin: 0 auto 32px;
+        max-width: 680px;
+        margin: 0 auto 26px;
+      }
+
+      .platforms {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        margin: 0 auto 30px;
+        max-width: 740px;
+      }
+
+      .plat-pill {
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        color: #d4d4d8;
+        font-size: 12.5px;
+        font-weight: 500;
+      }
+
+      .plat-pill.more {
+        background: rgba(255, 59, 92, 0.1);
+        border-color: rgba(255, 59, 92, 0.25);
+        color: #ff9aab;
       }
 
       .hero-cta {
@@ -254,7 +279,7 @@
       }
 
       .showcase {
-        margin: 44px auto 72px;
+        margin: 40px auto 72px;
       }
 
       .showcase-frame {
@@ -285,7 +310,7 @@
         text-align: center;
         color: var(--muted);
         font-size: 15.5px;
-        max-width: 580px;
+        max-width: 600px;
         margin: 0 auto 40px;
       }
 
@@ -401,7 +426,7 @@
         border-radius: 24px;
         padding: 38px 28px;
         text-align: center;
-        margin-bottom: 64px;
+        margin-bottom: 52px;
       }
 
       .dl-grid {
@@ -444,6 +469,15 @@
         font-size: 12px;
         color: var(--muted);
         font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+
+      .legal-note {
+        font-size: 12px;
+        color: #71717a;
+        text-align: center;
+        max-width: 820px;
+        margin: 0 auto 36px;
+        line-height: 1.6;
       }
 
       footer {
@@ -502,7 +536,7 @@
       <section class="hero">
         <div class="badge">
           <span class="dot"></span>
-          <span id="version-badge">Free &amp; Open Source · v1.3.0</span>
+          <span id="version-badge">Free &amp; Open Source · v2.0.0</span>
         </div>
 
         <h1>
@@ -512,10 +546,22 @@
         </h1>
 
         <p class="hero-sub">
-          Minimalist, ad-free desktop YouTube downloader and video clipper for Windows &amp; Linux.
-          Paste or drop any link — save full 144p–4K videos, cut exact seconds, or share watchable
-          links effortlessly.
+          Minimalist, ad-free desktop video downloader and clipper for Windows &amp; Linux. Paste or
+          drop any social media link — save full 144p–4K videos, cut exact seconds, or share
+          watchable links effortlessly.
         </p>
+
+        <div class="platforms">
+          <span class="plat-pill">YouTube</span>
+          <span class="plat-pill">Instagram</span>
+          <span class="plat-pill">X (Twitter)</span>
+          <span class="plat-pill">TikTok</span>
+          <span class="plat-pill">Reddit</span>
+          <span class="plat-pill">Twitch</span>
+          <span class="plat-pill">Vimeo</span>
+          <span class="plat-pill">Facebook</span>
+          <span class="plat-pill more">+1,000 sites</span>
+        </div>
 
         <div class="hero-cta">
           <a href="#download" class="btn btn-primary">Download Free (.exe / Linux)</a>
@@ -529,7 +575,7 @@
         </div>
 
         <div class="meta-line">
-          Windows 10/11 &amp; Linux · 20 Languages (Auto-Detected) · MIT License · Zero Ads
+          Windows 10/11 &amp; Linux · 20 Languages · Built-in Updater · MIT License · Zero Ads
         </div>
       </section>
 
@@ -540,10 +586,10 @@
       </section>
 
       <section>
-        <h2 class="section-title">Three Workflows. One Clean App.</h2>
+        <h2 class="section-title">Every Platform. One Clean App.</h2>
         <p class="section-sub">
-          Whether you want an entire 4K video, a 15-second vertical clip, or an instant watch link
-          for friends — Cutbeam stays fast and clutter-free.
+          Whether it’s a 4K YouTube video, a TikTok, an Instagram Reel, an X post, or a Reddit clip
+          — Cutbeam stays fast, local, and clutter-free.
         </p>
 
         <div class="pillars">
@@ -551,8 +597,8 @@
             <div class="card-icon icon-coral">⬇</div>
             <h3>Download Full Videos</h3>
             <p>
-              Save complete YouTube videos or full audio tracks at maximum speed with stream-copy
-              remuxing.
+              Save complete videos or full audio tracks from 1,000+ platforms at maximum speed with
+              stream-copy remuxing.
             </p>
             <ul>
               <li>Max / 4K, 1080p, 720p, 480p, 360p, 240p, 144p</li>
@@ -565,11 +611,11 @@
           <article class="card">
             <div class="card-icon icon-emerald">✂</div>
             <h3>Clip Exact Moments</h3>
-            <p>Cut only the exact seconds you need without downloading the whole video.</p>
+            <p>Cut only the exact seconds you need without downloading entire videos.</p>
             <ul>
               <li>Ad-free live preview &amp; timeline hover thumbnails</li>
               <li>Manual MM:SS typing + 15s / 30s / 60s presets</li>
-              <li>MP4, MP3 &amp; GIF + 9:16 Vertical Shorts crop</li>
+              <li>MP4, MP3 &amp; GIF + smart 9:16 Vertical crop</li>
               <li>Mute, Discord &lt;10 MB compress &amp; CC subtitles</li>
             </ul>
           </article>
@@ -582,7 +628,7 @@
               <li>Watchable video links via Videy &amp; Gofile</li>
               <li>Copy clip file directly to clipboard (Ctrl+V)</li>
               <li>Direct Discord Webhook channel posting</li>
-              <li>1-click WhatsApp, Telegram, X &amp; timestamp links</li>
+              <li>1-click WhatsApp, Telegram, X &amp; source links</li>
             </ul>
           </article>
         </div>
@@ -592,7 +638,7 @@
         <div class="shot-card">
           <img src="./screenshot-landing.png" alt="Cutbeam Minimalist Link Paste Screen" />
           <div class="shot-caption">
-            Paste, auto-detect from clipboard, or drag-and-drop any YouTube link.
+            Paste, auto-detect from clipboard, or drag-and-drop any video link from 1,000+ sites.
           </div>
         </div>
         <div class="shot-card">
@@ -606,8 +652,8 @@
       <section id="download" class="download-box">
         <h2 class="section-title">Download Cutbeam</h2>
         <p class="section-sub" style="margin-bottom: 0">
-          Free, open source, and ready to run — FFmpeg bundled, yt-dlp managed automatically, 20
-          languages built in.
+          Free, open source, and ready to run — FFmpeg bundled, yt-dlp managed automatically,
+          in-app updates, and 20 languages built in.
         </p>
 
         <div class="dl-grid">
@@ -669,6 +715,13 @@
           Browse all releases on GitHub →
         </a>
       </section>
+
+      <p class="legal-note">
+        Cutbeam is an independent open-source desktop frontend for yt-dlp and FFmpeg running locally
+        on your device. It does not circumvent DRM and is not affiliated with YouTube, Instagram, X,
+        TikTok, Reddit, or any third-party platform. Users are solely responsible for respecting
+        copyright laws and platform terms.
+      </p>
 
       <footer>
         <span>Cutbeam · Open Source (MIT License)</span>

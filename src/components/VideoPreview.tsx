@@ -64,7 +64,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     }
   };
 
-  const showVerticalGuide = aspect === 'vertical' && format !== 'mp3';
+  const showVerticalGuide = aspect === 'vertical' && format !== 'mp3' && !video.isVertical;
   const forceHours = video.duration >= 3600;
 
   return (

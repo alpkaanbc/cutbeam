@@ -109,9 +109,17 @@ class LocalStreamProxy {
       'User-Agent':
         baseHeaders['User-Agent'] ||
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      Accept: '*/*',
+      Accept: baseHeaders['Accept'] || '*/*',
       'Accept-Encoding': 'identity',
     };
+
+    // Forward upstream headers required by TikTok, Instagram, X, Vimeo & Bilibili CDNs
+    for (const key of ['Referer', 'Origin', 'Cookie', 'Accept-Language'] as const) {
+      const val = baseHeaders[key] || baseHeaders[key.toLowerCase()];
+      if (val) {
+        headers[key] = val;
+      }
+    }
 
     if (clientReq.headers.range) {
       headers.Range = clientReq.headers.range;

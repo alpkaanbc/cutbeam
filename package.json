@@ -1,7 +1,7 @@
 {
   "name": "cutbeam",
-  "version": "1.3.0",
-  "description": "Minimalist open-source desktop app to clip, download, and share YouTube videos effortlessly.",
+  "version": "2.0.0",
+  "description": "Minimalist open-source desktop app to download full videos, clip exact moments, and share watchable links from YouTube, Instagram, X, TikTok, Reddit & 1,000+ sites.",
   "author": {
     "name": "alpkaanbc",
     "email": "alpkaanbc@users.noreply.github.com"
@@ -14,12 +14,16 @@
     "url": "https://github.com/alpkaanbc/cutbeam.git"
   },
   "keywords": [
-    "youtube",
-    "clipper",
-    "video-editor",
-    "electron",
+    "video-downloader",
+    "video-clipper",
+    "youtube-downloader",
+    "tiktok-downloader",
+    "instagram-downloader",
+    "twitter-downloader",
+    "reddit-downloader",
     "yt-dlp",
     "ffmpeg",
+    "electron",
     "open-source",
     "desktop"
   ],

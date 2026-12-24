@@ -51,10 +51,18 @@ interface RawSubtitleEntry {
 interface RawYtDlpInfo {
   id?: string;
   webpage_url?: string;
+  extractor?: string;
+  extractor_key?: string;
   title?: string;
   uploader?: string;
+  uploader_id?: string;
   channel?: string;
   duration?: number;
+  width?: number;
+  height?: number;
+  url?: string;
+  ext?: string;
+  http_headers?: Record<string, string>;
   thumbnail?: string;
   thumbnails?: Array<{ url?: string; width?: number; height?: number }>;
   formats?: RawYtDlpFormat[];
@@ -114,7 +122,7 @@ function sanitizeFileName(name: string): string {
       .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 84) || 'youtube-video'
+      .slice(0, 84) || 'cutbeam-video'
   );
 }
 
@@ -196,17 +204,52 @@ function runCommandWithOutput(
       if (code === 0) {
         resolve({ stdout, stderr });
       } else {
-        const cleanErr =
-          stderr
-            .split(/\r?\n/)
-            .filter((l) => l.includes('ERROR:'))
-            .pop() ||
-          stderr.trim().slice(-300) ||
-          `Process exited with code ${code ?? signal}`;
-        reject(new Error(cleanErr));
+        reject(
+          new Error(
+            formatUserFriendlyYtDlpError(stderr, `Process exited with code ${code ?? signal}`),
+          ),
+        );
       }
     });
   });
+}
+
+function formatUserFriendlyYtDlpError(rawStderr: string, fallbackCode: string): string {
+  const errorLine =
+    rawStderr
+      .split(/\r?\n/)
+      .filter((l) => l.includes('ERROR:'))
+      .pop() || rawStderr.trim().slice(-300);
+
+  if (!errorLine) return fallbackCode;
+
+  const lower = errorLine.toLowerCase();
+  if (lower.includes('drm')) {
+    return 'DRM-protected streams are not supported.';
+  }
+  if (
+    lower.includes('cookies-from-browser') ||
+    lower.includes('authentication is required') ||
+    lower.includes('login required') ||
+    lower.includes('logged-in') ||
+    lower.includes('sign in to confirm')
+  ) {
+    return 'This post requires login — enable Browser Cookies in Settings and try again.';
+  }
+  if (lower.includes('no video could be found') || lower.includes('unsupported url')) {
+    return 'No downloadable video found at this link.';
+  }
+  if (lower.includes('ip address is blocked') || lower.includes('403') || lower.includes('rate-limit')) {
+    return 'Access blocked or rate-limited by this platform — try Browser Cookies in Settings.';
+  }
+
+  return (
+    errorLine
+      .replace(/^.*ERROR:\s*(?:\[[^\]]+\]\s*[^:]*:\s*)?/i, '')
+      .replace(/See\s+https?:\/\/\S+.*$/i, '')
+      .trim()
+      .slice(0, 140) || fallbackCode
+  );
 }
 
 function parseFfmpegTimeToSeconds(line: string): number | null {
@@ -222,26 +265,136 @@ function extractVideoIdFromUrl(url: string): string | null {
   return m ? m[1] : null;
 }
 
-function pickBestProgressive(formats: RawYtDlpFormat[]): RawYtDlpFormat | null {
-  const candidates = formats
+function isYouTubeUrl(url: string): boolean {
+  return /(?:^https?:\/\/)?(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\.be)\//i.test(url.trim());
+}
+
+function normalizeUrlCacheKey(url: string): string {
+  const ytId = extractVideoIdFromUrl(url);
+  if (ytId) return `yt:${ytId}`;
+  return `url:${url.trim().replace(/\/+$/, '')}`;
+}
+
+function detectPlatformName(raw: RawYtDlpInfo, url: string): string {
+  const extKey = (raw.extractor_key || raw.extractor || '').toLowerCase();
+  const target = `${extKey} ${url.toLowerCase()}`;
+
+  if (target.includes('youtube') || target.includes('youtu.be')) return 'YouTube';
+  if (target.includes('instagram')) return 'Instagram';
+  if (target.includes('twitter') || /\bx\.com\b/.test(target)) return 'X';
+  if (target.includes('tiktok')) return 'TikTok';
+  if (target.includes('reddit') || target.includes('redd.it')) return 'Reddit';
+  if (target.includes('twitch')) return 'Twitch';
+  if (target.includes('kick')) return 'Kick';
+  if (target.includes('vimeo')) return 'Vimeo';
+  if (target.includes('facebook') || target.includes('fb.watch')) return 'Facebook';
+  if (target.includes('threads')) return 'Threads';
+  if (target.includes('bluesky') || target.includes('bsky.app')) return 'Bluesky';
+  if (target.includes('dailymotion')) return 'Dailymotion';
+  if (target.includes('bilibili')) return 'Bilibili';
+  if (target.includes('soundcloud')) return 'SoundCloud';
+  if (target.includes('streamable')) return 'Streamable';
+  if (target.includes('pinterest')) return 'Pinterest';
+  if (target.includes('rumble')) return 'Rumble';
+
+  if (raw.extractor_key && raw.extractor_key.toLowerCase() !== 'generic') {
+    return raw.extractor_key.replace(/Tab$/i, '');
+  }
+  try {
+    const host = new URL(url).hostname.replace(/^www\./i, '');
+    const base = host.split('.')[0];
+    return base ? base.charAt(0).toUpperCase() + base.slice(1) : 'Web';
+  } catch {
+    return 'Web';
+  }
+}
+
+function isHttpProtocol(protocol?: string): boolean {
+  if (!protocol) return true;
+  return protocol === 'https' || protocol === 'http';
+}
+
+function hasVideoTrack(f: RawYtDlpFormat): boolean {
+  if (f.vcodec === 'none') return false;
+  if (f.vcodec && f.vcodec !== 'none') return true;
+  return typeof f.height === 'number' && f.height > 0 && f.ext !== 'm4a' && f.ext !== 'mp3' && f.ext !== 'webm_audio';
+}
+
+function hasAudioTrack(f: RawYtDlpFormat): boolean {
+  if (f.acodec === 'none') return false;
+  return Boolean(f.acodec && f.acodec !== 'none');
+}
+
+function detectIsVertical(raw: RawYtDlpInfo, formats: RawYtDlpFormat[]): boolean {
+  if (typeof raw.width === 'number' && typeof raw.height === 'number' && raw.width > 0 && raw.height > 0) {
+    return raw.height > raw.width * 1.05;
+  }
+  const bestV = formats
+    .filter((f) => hasVideoTrack(f) && typeof f.width === 'number' && typeof f.height === 'number' && f.width > 0 && f.height > 0)
+    .sort((a, b) => (b.height || 0) - (a.height || 0))[0];
+  if (bestV && bestV.width && bestV.height) {
+    return bestV.height > bestV.width * 1.05;
+  }
+  return false;
+}
+
+function pickBestProgressive(raw: RawYtDlpInfo, formats: RawYtDlpFormat[]): RawYtDlpFormat | null {
+  const playableWithAudio = formats
     .filter(
       (f) =>
         f.url &&
-        f.height &&
-        f.height > 0 &&
-        f.vcodec &&
-        f.vcodec !== 'none' &&
-        f.acodec &&
-        f.acodec !== 'none' &&
-        (f.protocol === 'https' || f.protocol === 'http'),
+        hasVideoTrack(f) &&
+        hasAudioTrack(f) &&
+        isHttpProtocol(f.protocol) &&
+        (!f.ext || f.ext === 'mp4' || f.ext === 'webm' || f.ext === 'mov'),
     )
     .sort((a, b) => {
       const aMp4 = a.ext === 'mp4' ? 1 : 0;
       const bMp4 = b.ext === 'mp4' ? 1 : 0;
       if (aMp4 !== bMp4) return bMp4 - aMp4;
+      // Prefer <= 1080p for crisp fast preview loading
+      const aCap = (a.height || 0) <= 1080 ? 1 : 0;
+      const bCap = (b.height || 0) <= 1080 ? 1 : 0;
+      if (aCap !== bCap) return bCap - aCap;
       return (b.height || 0) - (a.height || 0);
     });
-  return candidates[0] || null;
+
+  if (playableWithAudio[0]) return playableWithAudio[0];
+
+  // Fallback for single-stream platforms where acodec is unspecified or DASH-only (e.g., Reddit / TikTok)
+  const playableVideo = formats
+    .filter(
+      (f) =>
+        f.url &&
+        hasVideoTrack(f) &&
+        isHttpProtocol(f.protocol) &&
+        (!f.ext || f.ext === 'mp4' || f.ext === 'webm' || f.ext === 'mov'),
+    )
+    .sort((a, b) => {
+      const aMp4 = a.ext === 'mp4' ? 1 : 0;
+      const bMp4 = b.ext === 'mp4' ? 1 : 0;
+      if (aMp4 !== bMp4) return bMp4 - aMp4;
+      const aCap = (a.height || 0) <= 1080 ? 1 : 0;
+      const bCap = (b.height || 0) <= 1080 ? 1 : 0;
+      if (aCap !== bCap) return bCap - aCap;
+      return (b.height || 0) - (a.height || 0);
+    });
+
+  if (playableVideo[0]) return playableVideo[0];
+
+  // Fallback for simple extractors exposing a top-level direct URL
+  if (raw.url && /^https?:\/\//i.test(raw.url) && (!raw.ext || raw.ext === 'mp4' || raw.ext === 'webm')) {
+    return {
+      url: raw.url,
+      ext: raw.ext || 'mp4',
+      height: raw.height,
+      width: raw.width,
+      http_headers: raw.http_headers,
+      protocol: 'https',
+    };
+  }
+
+  return null;
 }
 
 function extractBestStoryboard(formats: RawYtDlpFormat[]): VideoStoryboard | null {
@@ -351,8 +504,7 @@ function extractHeightsAndSizes(
       formats
         .filter(
           (f) =>
-            f.vcodec &&
-            f.vcodec !== 'none' &&
+            hasVideoTrack(f) &&
             typeof f.height === 'number' &&
             f.height >= 144,
         )
@@ -361,7 +513,7 @@ function extractHeightsAndSizes(
   ).sort((a, b) => b - a);
 
   const bestAudio = formats
-    .filter((f) => f.vcodec === 'none' && f.acodec && f.acodec !== 'none')
+    .filter((f) => f.vcodec === 'none' && hasAudioTrack(f))
     .sort((a, b) => {
       const aM4a = a.acodec?.startsWith('mp4a') ? 1 : 0;
       const bM4a = b.acodec?.startsWith('mp4a') ? 1 : 0;
@@ -383,7 +535,7 @@ function extractHeightsAndSizes(
   const qualitySizes: Record<number, number> = {};
   for (const h of heights) {
     const vCandidates = formats
-      .filter((f) => f.vcodec && f.vcodec !== 'none' && f.height === h)
+      .filter((f) => hasVideoTrack(f) && f.height === h)
       .sort((a, b) => {
         const aDash = a.acodec === 'none' ? 1 : 0;
         const bDash = b.acodec === 'none' ? 1 : 0;
@@ -400,7 +552,7 @@ function extractHeightsAndSizes(
       bestV.filesize_approx ||
       (bestV.tbr && duration > 0 ? Math.round(((bestV.tbr * 1000) / 8) * duration) : 0);
     if (vBytes > 0) {
-      const hasAudio = bestV.acodec && bestV.acodec !== 'none';
+      const hasAudio = bestV.acodec !== 'none';
       qualitySizes[h] = hasAudio ? vBytes : vBytes + audioBytes;
     }
   }
@@ -428,18 +580,22 @@ function buildVideoInfo(
       endTime: c.end_time!,
     }));
 
+  const platform = detectPlatformName(raw, raw.webpage_url || fallbackUrl);
+  const isVertical = detectIsVertical(raw, formats);
   const bestThumb =
     raw.thumbnail ||
     (raw.thumbnails || [])
       .filter((t) => t.url)
       .sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url ||
-    (raw.id ? `https://i.ytimg.com/vi/${raw.id}/hqdefault.jpg` : '');
+    (platform === 'YouTube' && raw.id ? `https://i.ytimg.com/vi/${raw.id}/hqdefault.jpg` : '');
 
   return {
     id: raw.id || crypto.randomBytes(6).toString('hex'),
     url: raw.webpage_url || fallbackUrl,
-    title: raw.title || 'YouTube Video',
-    channel: raw.channel || raw.uploader || 'YouTube',
+    platform,
+    isVertical,
+    title: raw.title || `${platform} Video`,
+    channel: raw.channel || raw.uploader || raw.uploader_id || platform,
     duration,
     thumbnail: bestThumb,
     previewUrl,
@@ -458,15 +614,12 @@ function selectDirectStreams(
 ): { video: RawYtDlpFormat | null; audio: RawYtDlpFormat | null } {
   const cap = QUALITY_HEIGHT_MAP[quality];
 
-  const httpFormats = formats.filter(
-    (f) => f.url && (f.protocol === 'https' || f.protocol === 'http'),
-  );
+  const httpFormats = formats.filter((f) => f.url && isHttpProtocol(f.protocol));
 
   const videoCandidates = httpFormats
     .filter(
       (f) =>
-        f.vcodec &&
-        f.vcodec !== 'none' &&
+        hasVideoTrack(f) &&
         typeof f.height === 'number' &&
         f.height >= 144 &&
         (cap === null || f.height <= cap),
@@ -485,12 +638,13 @@ function selectDirectStreams(
   const chosenVideo =
     videoCandidates[0] ||
     httpFormats
-      .filter((f) => f.vcodec && f.vcodec !== 'none' && typeof f.height === 'number')
+      .filter((f) => hasVideoTrack(f) && typeof f.height === 'number')
       .sort((a, b) => (a.height || 9999) - (b.height || 9999))[0] ||
+    httpFormats.find((f) => hasVideoTrack(f)) ||
     null;
 
   const audioCandidates = httpFormats
-    .filter((f) => f.vcodec === 'none' && f.acodec && f.acodec !== 'none')
+    .filter((f) => f.vcodec === 'none' && hasAudioTrack(f))
     .sort((a, b) => {
       const aM4a = a.acodec?.startsWith('mp4a') ? 1 : 0;
       const bM4a = b.acodec?.startsWith('mp4a') ? 1 : 0;
@@ -498,28 +652,61 @@ function selectDirectStreams(
       return (b.abr || 0) - (a.abr || 0);
     });
 
-  const chosenAudio = audioCandidates[0] || (chosenVideo?.acodec !== 'none' ? chosenVideo : null);
+  const chosenAudio = audioCandidates[0] || (chosenVideo && chosenVideo.acodec !== 'none' ? chosenVideo : null);
 
   return { video: chosenVideo, audio: chosenAudio };
 }
 
 /**
- * Downloads lightweight JPEG cover art (~15 KB) for MP3 ID3 album cover embedding.
+ * Downloads lightweight thumbnail image (~15 KB) for MP3 ID3 album cover embedding
+ * across YouTube, Instagram, X, TikTok, Reddit, and any other supported platform.
  */
-async function downloadCoverJpeg(videoId: string, jobId: string): Promise<string | null> {
+async function downloadCoverImage(thumbnailUrl: string | undefined, jobId: string): Promise<string | null> {
+  if (!thumbnailUrl || !/^https?:\/\//i.test(thumbnailUrl)) return null;
   try {
-    const url = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(thumbnailUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) return null;
     const arr = Buffer.from(await res.arrayBuffer());
     if (arr.length < 1000) return null;
-    const out = path.join(os.tmpdir(), `cutbeam-cover-${jobId}.jpg`);
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const ext = ct.includes('png') ? 'png' : ct.includes('webp') ? 'webp' : 'jpg';
+    const out = path.join(os.tmpdir(), `cutbeam-cover-${jobId}.${ext}`);
     fs.writeFileSync(out, arr);
     return out;
   } catch {
     return null;
   }
 }
+
+function buildFfmpegHeaderArgs(httpHeaders?: Record<string, string>): string[] {
+  const defaultUA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  const ua = httpHeaders?.['User-Agent'] || defaultUA;
+  const args: string[] = ['-user_agent', ua];
+
+  const extraLines: string[] = [];
+  if (httpHeaders) {
+    for (const key of ['Referer', 'Origin', 'Cookie', 'Accept-Language'] as const) {
+      const val = httpHeaders[key] || httpHeaders[key.toLowerCase()];
+      if (val && !/[\r\n]/.test(val)) {
+        extraLines.push(`${key}: ${val}`);
+      }
+    }
+  }
+  if (extraLines.length > 0) {
+    args.push('-headers', `${extraLines.join('\r\n')}\r\n`);
+  }
+  return args;
+}
+
+const SAFE_VERTICAL_CROP_FILTER =
+  "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-min(iw,ih*9/16))/2':'(ih-min(ih,iw*16/9))/2'";
 
 function getCookieArgs(cookieBrowser?: CookieBrowser): string[] {
   if (!cookieBrowser || cookieBrowser === 'none') return [];
@@ -540,13 +727,18 @@ class ClipEngine {
     { child: ChildProcess | null; cancelled: boolean; tempFiles: string[] }
   >();
   private streamCache = new Map<string, CachedVideoStreams>();
+  private urlToVideoId = new Map<string, string>();
 
-  private putCache(entry: CachedVideoStreams): void {
+  private putCache(entry: CachedVideoStreams, originalUrl?: string): void {
     if (this.streamCache.size >= 10) {
       const oldest = this.streamCache.keys().next().value;
       if (oldest) this.streamCache.delete(oldest);
     }
     this.streamCache.set(entry.videoId, entry);
+    if (originalUrl) {
+      this.urlToVideoId.set(normalizeUrlCacheKey(originalUrl), entry.videoId);
+    }
+    this.urlToVideoId.set(normalizeUrlCacheKey(entry.info.url), entry.videoId);
   }
 
   private getValidCache(videoId: string): CachedVideoStreams | null {
@@ -557,6 +749,11 @@ class ClipEngine {
       return null;
     }
     return entry;
+  }
+
+  private getValidCacheByUrl(url: string): CachedVideoStreams | null {
+    const mappedId = this.urlToVideoId.get(normalizeUrlCacheKey(url)) || extractVideoIdFromUrl(url);
+    return mappedId ? this.getValidCache(mappedId) : null;
   }
 
   private async runYtDlpJson(
@@ -593,32 +790,67 @@ class ClipEngine {
 
     const jsonLine = stdout.split(/\r?\n/).find((line) => line.trim().startsWith('{'));
     if (!jsonLine) {
-      throw new Error('Could not parse video metadata from YouTube.');
+      throw new Error('Could not load video metadata. Try enabling Browser Cookies in Settings for private or login-gated posts.');
     }
     return JSON.parse(jsonLine) as RawYtDlpInfo;
   }
 
   /**
-   * Two-phase parallel ultra-fast video load:
-   * Phase 1 (android_vr, ~3.5s) opens Studio immediately with title, duration, thumbnail & chapters.
-   * Phase 2 (default,-tv, ~7s running concurrently) hydrates playable preview, qualities, storyboards & subtitles.
+   * Fast multi-platform video inspection:
+   * - For YouTube: two-phase parallel fetch (android_vr ~3.5s + default,-tv hydration).
+   * - For Instagram, X, TikTok, Reddit, Twitch, Vimeo & 1,000+ other sites: clean direct extraction.
    */
   async fetchVideoInfo(
     url: string,
     cookieBrowser: CookieBrowser = 'none',
     onFormatsReady?: (update: VideoFormatsUpdate) => void,
   ): Promise<VideoInfo> {
-    const maybeId = extractVideoIdFromUrl(url);
-    if (maybeId) {
-      const cached = this.getValidCache(maybeId);
-      if (cached) {
-        return cached.info;
-      }
+    const cached = this.getValidCacheByUrl(url);
+    if (cached) {
+      return cached.info;
     }
 
     const ytdlpPath = await binManager.ensureYtDlp();
     await streamProxy.start();
 
+    const youtube = isYouTubeUrl(url);
+
+    // Non-YouTube platforms (Instagram, X, TikTok, Reddit, Twitch, Vimeo, etc.)
+    if (!youtube) {
+      const raw = await this.runYtDlpJson(ytdlpPath, url, [], cookieBrowser);
+      const formats = raw.formats || [];
+      const prog = pickBestProgressive(raw, formats);
+      const previewUrl = prog?.url
+        ? streamProxy.register(
+            prog.url,
+            prog.http_headers || raw.http_headers || {},
+            prog.ext === 'webm' ? 'video/webm' : 'video/mp4',
+          )
+        : null;
+
+      const info = buildVideoInfo(raw, url, previewUrl, true);
+      const effectiveFormats: RawYtDlpFormat[] =
+        formats.length > 0
+          ? formats
+          : prog
+            ? [prog]
+            : [];
+      this.putCache(
+        {
+          videoId: info.id,
+          fetchedAt: Date.now(),
+          info,
+          formats: effectiveFormats,
+          subtitles: info.subtitles,
+          formatsReady: true,
+          hydrationPromise: null,
+        },
+        url,
+      );
+      return info;
+    }
+
+    // YouTube: two-phase parallel fetch for ultra-fast Studio open
     const fullPromise = this.runYtDlpJson(
       ytdlpPath,
       url,
@@ -659,11 +891,11 @@ class ClipEngine {
           const storyboard = extractBestStoryboard(fullFormats) || cacheEntry.info.storyboard;
           const subtitles = extractCuratedSubtitles(fullRaw);
 
-          const fullProg = pickBestProgressive(fullFormats);
+          const fullProg = pickBestProgressive(fullRaw, fullFormats);
           const upgradedPreview = fullProg?.url
             ? streamProxy.register(
                 fullProg.url,
-                fullProg.http_headers || {},
+                fullProg.http_headers || fullRaw.http_headers || {},
                 fullProg.ext === 'webm' ? 'video/webm' : 'video/mp4',
               )
             : null;
@@ -717,30 +949,33 @@ class ClipEngine {
           });
         });
 
-      this.putCache(cacheEntry);
+      this.putCache(cacheEntry, url);
       return fastInfo;
     }
 
     const fullRaw = await fullPromise;
-    const prog = pickBestProgressive(fullRaw.formats || []);
+    const prog = pickBestProgressive(fullRaw, fullRaw.formats || []);
     const previewUrl = prog?.url
       ? streamProxy.register(
           prog.url,
-          prog.http_headers || {},
+          prog.http_headers || fullRaw.http_headers || {},
           prog.ext === 'webm' ? 'video/webm' : 'video/mp4',
         )
       : null;
 
     const info = buildVideoInfo(fullRaw, url, previewUrl, true);
-    this.putCache({
-      videoId: info.id,
-      fetchedAt: Date.now(),
-      info,
-      formats: fullRaw.formats || [],
-      subtitles: info.subtitles,
-      formatsReady: true,
-      hydrationPromise: null,
-    });
+    this.putCache(
+      {
+        videoId: info.id,
+        fetchedAt: Date.now(),
+        info,
+        formats: fullRaw.formats || [],
+        subtitles: info.subtitles,
+        formatsReady: true,
+        hydrationPromise: null,
+      },
+      url,
+    );
     return info;
   }
 
@@ -790,14 +1025,8 @@ class ClipEngine {
     if (req.format === 'gif' && !video?.url) return false;
     if (req.format === 'mp4' && (!video?.url || (!muted && !audio?.url))) return false;
 
-    const defaultUA =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-    const videoUA = video?.http_headers?.['User-Agent'] || defaultUA;
-    const audioUA = audio?.http_headers?.['User-Agent'] || defaultUA;
-
-    const makeInputArgs = (ua: string, streamUrl: string) => [
-      '-user_agent',
-      ua,
+    const makeInputArgs = (headers: Record<string, string> | undefined, streamUrl: string) => [
+      ...buildFfmpegHeaderArgs(headers),
       '-reconnect',
       '1',
       '-reconnect_streamed',
@@ -815,7 +1044,7 @@ class ClipEngine {
     const ffArgs: string[] = ['-y'];
 
     if (req.format === 'mp3') {
-      ffArgs.push(...makeInputArgs(audioUA, audio!.url!));
+      ffArgs.push(...makeInputArgs(audio!.http_headers, audio!.url!));
       if (coverPath && fs.existsSync(coverPath)) {
         ffArgs.push(
           '-i',
@@ -835,7 +1064,7 @@ class ClipEngine {
           '-metadata',
           `title=${req.customFileName || req.title}`,
           '-metadata',
-          `artist=${req.channel || 'YouTube'}`,
+          `artist=${req.channel || req.platform || 'Cutbeam'}`,
           '-metadata:s:v',
           'title=Album cover',
           '-metadata:s:v',
@@ -854,14 +1083,14 @@ class ClipEngine {
           '-metadata',
           `title=${req.customFileName || req.title}`,
           '-metadata',
-          `artist=${req.channel || 'YouTube'}`,
+          `artist=${req.channel || req.platform || 'Cutbeam'}`,
           finalPath,
         );
       }
     } else if (req.format === 'gif') {
       const filters: string[] = [];
       if (req.aspect === 'vertical') {
-        filters.push('crop=ih*9/16:ih:(iw-ih*9/16)/2:0');
+        filters.push(SAFE_VERTICAL_CROP_FILTER);
       }
       const width = req.aspect === 'vertical' ? 420 : 540;
       filters.push(`fps=15`, `scale=${width}:-1:flags=lanczos`);
@@ -869,7 +1098,7 @@ class ClipEngine {
         filters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
       }
       ffArgs.push(
-        ...makeInputArgs(videoUA, video!.url!),
+        ...makeInputArgs(video!.http_headers, video!.url!),
         '-an',
         '-vf',
         `${filters.join(',')},split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3`,
@@ -880,13 +1109,13 @@ class ClipEngine {
     } else {
       if (muted) {
         // Mute skips downloading audio completely — faster & saves bandwidth!
-        ffArgs.push(...makeInputArgs(videoUA, video!.url!), '-map', '0:v:0', '-an');
+        ffArgs.push(...makeInputArgs(video!.http_headers, video!.url!), '-map', '0:v:0', '-an');
       } else if (video!.url === audio!.url) {
-        ffArgs.push(...makeInputArgs(videoUA, video!.url!));
+        ffArgs.push(...makeInputArgs(video!.http_headers, video!.url!));
       } else {
         ffArgs.push(
-          ...makeInputArgs(videoUA, video!.url!),
-          ...makeInputArgs(audioUA, audio!.url!),
+          ...makeInputArgs(video!.http_headers, video!.url!),
+          ...makeInputArgs(audio!.http_headers, audio!.url!),
           '-map',
           '0:v:0',
           '-map',
@@ -899,7 +1128,7 @@ class ClipEngine {
         const targetH = Math.min(1920, Math.max(480, (video!.height || 720) >= 720 ? 1920 : 1280));
         const targetW = Math.round((targetH * 9) / 16 / 2) * 2;
         vFilters.push(
-          `crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
+          `${SAFE_VERTICAL_CROP_FILTER},scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
         );
       }
       if (srtPath) {
@@ -1032,10 +1261,10 @@ class ClipEngine {
         }
       }
 
-      // Prepare optional MP3 album cover art (~15 KB JPEG)
+      // Prepare optional MP3 album cover art (~15 KB thumbnail from any platform)
       let coverPath: string | null = null;
-      if (req.format === 'mp3' && req.videoId) {
-        coverPath = await downloadCoverJpeg(req.videoId, jobId);
+      if (req.format === 'mp3' && req.thumbnail) {
+        coverPath = await downloadCoverImage(req.thumbnail, jobId);
         if (coverPath) jobState.tempFiles.push(coverPath);
       }
 
@@ -1177,7 +1406,7 @@ class ClipEngine {
               '-metadata',
               `title=${req.customFileName || req.title}`,
               '-metadata',
-              `artist=${req.channel || 'YouTube'}`,
+              `artist=${req.channel || req.platform || 'Cutbeam'}`,
               '-metadata:s:v',
               'title=Album cover',
               '-metadata:s:v',
@@ -1186,7 +1415,7 @@ class ClipEngine {
             );
           } else if (req.format === 'gif') {
             const filters: string[] = [];
-            if (req.aspect === 'vertical') filters.push('crop=ih*9/16:ih:(iw-ih*9/16)/2:0');
+            if (req.aspect === 'vertical') filters.push(SAFE_VERTICAL_CROP_FILTER);
             const width = req.aspect === 'vertical' ? 420 : 540;
             filters.push('fps=15', `scale=${width}:-1:flags=lanczos`);
             if (srtPath) filters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
@@ -1201,7 +1430,7 @@ class ClipEngine {
             const vFilters: string[] = [];
             if (req.aspect === 'vertical') {
               vFilters.push(
-                'crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1',
+                `${SAFE_VERTICAL_CROP_FILTER},scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1`,
               );
             }
             if (srtPath) vFilters.push(buildFfmpegSubtitleFilter(srtPath, req.aspect === 'vertical'));
@@ -1270,7 +1499,7 @@ class ClipEngine {
         format: req.format,
         title: req.customFileName?.trim() || req.title,
         videoId: req.videoId,
-        thumbnail: req.thumbnail,
+        thumbnail: req.thumbnail || '',
         startTime: start,
         endTime: end,
         createdAt: Date.now(),
@@ -1350,7 +1579,7 @@ class ClipEngine {
       let coverPath: string | null = null;
       const tempMp3 = path.join(req.outputDir, `.cutbeam-full-${jobId}.mp3`);
       if (req.format === 'mp3') {
-        coverPath = await downloadCoverJpeg(req.videoId, jobId);
+        coverPath = await downloadCoverImage(req.thumbnail, jobId);
         if (coverPath) {
           jobState.tempFiles.push(coverPath, tempMp3);
         }
@@ -1441,7 +1670,7 @@ class ClipEngine {
             '-metadata',
             `title=${customClean || req.title}`,
             '-metadata',
-            `artist=${req.channel || 'YouTube'}`,
+            `artist=${req.channel || req.platform || 'Cutbeam'}`,
             '-metadata:s:v',
             'title=Album cover',
             '-metadata:s:v',
@@ -1470,7 +1699,7 @@ class ClipEngine {
         format: req.format,
         title: customClean || req.title,
         videoId: req.videoId,
-        thumbnail: req.thumbnail,
+        thumbnail: req.thumbnail || '',
         startTime: 0,
         endTime: req.duration,
         createdAt: Date.now(),
