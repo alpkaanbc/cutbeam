@@ -26,7 +26,7 @@ interface GitHubReleaseResponse {
 export function getCutbeamVersion(): string {
   const override = process.env.CUTBEAM_TEST_VERSION?.trim();
   if (override) return override.replace(/^v/i, '');
-  return pkg.version || app.getVersion() || '1.2.0';
+  return pkg.version || app.getVersion() || '1.0.0';
 }
 
 function getReleaseApiUrl(): string {

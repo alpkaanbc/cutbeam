@@ -17,6 +17,7 @@ interface RangeTimelineProps {
   endTime: number;
   isPlaying: boolean;
   loopSelection: boolean;
+  isLiveSeekable?: boolean;
   chapters: VideoChapter[];
   storyboard: VideoStoryboard | null;
   onChangeRange: (start: number, end: number) => void;
@@ -74,6 +75,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   endTime,
   isPlaying,
   loopSelection,
+  isLiveSeekable = true,
   chapters,
   storyboard,
   onChangeRange,
@@ -84,6 +86,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragMode, setDragMode] = useState<DragMode>(null);
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverX, setHoverX] = useState<number>(0);
   const [trackWidth, setTrackWidth] = useState<number>(600);
@@ -97,6 +100,10 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     start: startTime,
     end: endTime,
   });
+  const seekGrabOffsetRef = useRef<number>(0);
+  const latestScrubRef = useRef<number | null>(null);
+  const seekMovedRef = useRef<boolean>(false);
+  const seekJumpedRef = useRef<boolean>(false);
   const lastSeekMsRef = useRef<number>(0);
   const debounceCommitRef = useRef<number | null>(null);
 
@@ -135,11 +142,45 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
 
   const minGap = Math.min(1, duration);
 
-  const clientXToSeconds = (clientX: number): number => {
+  const clientXToSeconds = (clientX: number, fractional = false): number => {
     const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return 0;
+    if (!rect || rect.width <= 0 || duration <= 0) return 0;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    return Math.round(ratio * duration);
+    return fractional ? Math.round(ratio * duration * 10) / 10 : Math.round(ratio * duration);
+  };
+
+  const startSeekDrag = (e: React.MouseEvent, jumpToCursor: boolean) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0) {
+      setTrackWidth(rect.width);
+    }
+
+    seekMovedRef.current = false;
+    seekJumpedRef.current = jumpToCursor;
+
+    if (jumpToCursor || !rect || rect.width <= 0 || duration <= 0) {
+      seekGrabOffsetRef.current = 0;
+      const sec = clientXToSeconds(e.clientX, true);
+      latestScrubRef.current = sec;
+      setScrubTime(sec);
+      if (rect && rect.width > 0) {
+        setHoverX((sec / duration) * rect.width);
+      }
+      if (isLiveSeekable) {
+        lastSeekMsRef.current = Date.now();
+        onSeek(sec);
+      }
+    } else {
+      const playheadPx = rect.left + (Math.min(duration, Math.max(0, currentTime)) / duration) * rect.width;
+      seekGrabOffsetRef.current = e.clientX - playheadPx;
+      latestScrubRef.current = currentTime;
+      setScrubTime(currentTime);
+      setHoverX((Math.min(duration, Math.max(0, currentTime)) / duration) * rect.width);
+    }
+
+    setDragMode('seek');
   };
 
   useEffect(() => {
@@ -168,10 +209,20 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         latestRangeRef.current = { start: nextStart, end: nextStart + span };
         onChangeRange(nextStart, nextStart + span);
       } else if (dragMode === 'seek') {
-        const now = Date.now();
-        if (now - lastSeekMsRef.current >= 180) {
-          lastSeekMsRef.current = now;
-          onSeek(clientXToSeconds(e.clientX));
+        const sec = clientXToSeconds(e.clientX - seekGrabOffsetRef.current, true);
+        seekMovedRef.current = true;
+        latestScrubRef.current = sec;
+        setScrubTime(sec);
+        setTrackWidth(rect.width);
+        if (duration > 0) {
+          setHoverX((sec / duration) * rect.width);
+        }
+        if (isLiveSeekable) {
+          const now = Date.now();
+          if (now - lastSeekMsRef.current >= 100) {
+            lastSeekMsRef.current = now;
+            onSeek(sec);
+          }
         }
       }
     };
@@ -186,7 +237,13 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         }
         onCommitRange(latestRangeRef.current.start, latestRangeRef.current.end);
       } else if (finishedMode === 'seek') {
-        onSeek(clientXToSeconds(e.clientX));
+        const finalSec =
+          latestScrubRef.current ?? clientXToSeconds(e.clientX - seekGrabOffsetRef.current, true);
+        latestScrubRef.current = null;
+        setScrubTime(null);
+        if (seekMovedRef.current || seekJumpedRef.current) {
+          onSeek(finalSec);
+        }
       }
     };
 
@@ -196,7 +253,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
     };
-  }, [dragMode, duration, minGap, onChangeRange, onCommitRange, onSeek]);
+  }, [dragMode, duration, minGap, isLiveSeekable, onChangeRange, onCommitRange, onSeek]);
 
   const applyParsedStart = (parsed: number, commitMode: 'now' | 'debounce' | 'none') => {
     const maxStart = Math.max(0, duration - minGap);
@@ -317,29 +374,38 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
 
   const startPct = duration > 0 ? (startTime / duration) * 100 : 0;
   const endPct = duration > 0 ? (endTime / duration) * 100 : 100;
+  const displayedTime = scrubTime !== null ? scrubTime : currentTime;
   const playheadPct =
-    duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+    duration > 0 ? Math.min(100, Math.max(0, (displayedTime / duration) * 100)) : 0;
   const clipLength = Math.max(0, endTime - startTime);
 
+  const previewTime = dragMode === 'seek' && scrubTime !== null ? scrubTime : hoverTime;
+  const previewX =
+    dragMode === 'seek' && scrubTime !== null ? (playheadPct / 100) * trackWidth : hoverX;
+
   const hoveredChapter =
-    hoverTime !== null && chapters.length > 0
-      ? chapters.find((c) => hoverTime >= c.startTime && hoverTime <= c.endTime)
+    previewTime !== null && chapters.length > 0
+      ? chapters.find((c) => previewTime >= c.startTime && previewTime <= c.endTime)
       : null;
 
-  const hoverSprite = hoverTime !== null ? computeStoryboardSprite(storyboard, hoverTime) : null;
+  const hoverSprite = previewTime !== null ? computeStoryboardSprite(storyboard, previewTime) : null;
   const clampedPreviewX = Math.min(
-    Math.max(PREVIEW_W / 2 + 4, hoverX),
+    Math.max(PREVIEW_W / 2 + 4, previewX),
     Math.max(PREVIEW_W / 2 + 4, trackWidth - PREVIEW_W / 2 - 4),
+  );
+  const clampedTooltipX = Math.min(
+    Math.max(32, previewX),
+    Math.max(32, trackWidth - 32),
   );
 
   const presetLengths = [15, 30, 60].filter((sec) => duration >= sec);
 
   return (
-    <div dir="ltr" className="w-full glass-panel rounded-2xl px-4 py-3.5 space-y-3 shrink-0">
-      {/* Visual Dual-Handle Scrubber Track */}
+    <div dir="ltr" className="w-full glass-panel rounded-2xl px-4 pt-2.5 pb-3.5 space-y-3 shrink-0">
+      {/* Visual Dual-Handle Scrubber Track + Dedicated Top Playhead Lane */}
       <div
         ref={trackRef}
-        className="relative h-10 flex items-center cursor-pointer select-none"
+        className="relative h-12 select-none"
         onMouseMove={(e) => {
           const rect = trackRef.current?.getBoundingClientRect();
           if (!rect) return;
@@ -348,19 +414,14 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           setHoverTime(clientXToSeconds(e.clientX));
         }}
         onMouseLeave={() => setHoverTime(null)}
-        onMouseDown={(e) => {
-          if (e.button !== 0) return;
-          const sec = clientXToSeconds(e.clientX);
-          onSeek(sec);
-          setDragMode('seek');
-        }}
+        onMouseDown={(e) => startSeekDrag(e, true)}
       >
-        {/* YouTube-style Hover Thumbnail Preview Card (or compact timestamp tooltip) */}
-        {hoverTime !== null && !dragMode && (
+        {/* YouTube-style Hover / Scrub Thumbnail Preview Card (or compact timestamp tooltip) */}
+        {previewTime !== null && (!dragMode || dragMode === 'seek') && (
           hoverSprite ? (
             <div
               style={{ left: `${clampedPreviewX}px` }}
-              className="pointer-events-none absolute bottom-full mb-2.5 -translate-x-1/2 rounded-xl overflow-hidden bg-zinc-950 border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.85)] z-40"
+              className="pointer-events-none absolute bottom-full mb-2 -translate-x-1/2 rounded-xl overflow-hidden bg-zinc-950 border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.85)] z-[50]"
             >
               <div
                 style={{
@@ -375,7 +436,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
               >
                 <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/90 via-black/50 to-transparent flex items-center justify-center gap-1.5">
                   <span className="font-mono text-[11px] font-medium tabular-nums text-white">
-                    {formatTime(hoverTime, forceHours)}
+                    {formatTime(previewTime, forceHours)}
                   </span>
                 </div>
               </div>
@@ -390,10 +451,10 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
             </div>
           ) : (
             <div
-              style={{ left: `${hoverX}px` }}
-              className="pointer-events-none absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-zinc-900/95 border border-white/10 text-[11px] font-mono tabular-nums text-zinc-200 whitespace-nowrap shadow-lg z-30 flex items-center gap-1.5"
+              style={{ left: `${clampedTooltipX}px` }}
+              className="pointer-events-none absolute bottom-full mb-1.5 -translate-x-1/2 px-2 py-0.5 rounded-md bg-zinc-900/95 border border-white/10 text-[11px] font-mono tabular-nums text-zinc-200 whitespace-nowrap shadow-lg z-[50] flex items-center gap-1.5"
             >
-              <span>{formatTime(hoverTime, forceHours)}</span>
+              <span>{formatTime(previewTime, forceHours)}</span>
               {hoveredChapter?.title && (
                 <span className="font-sans text-zinc-400 max-w-[160px] truncate">
                   · {hoveredChapter.title}
@@ -403,8 +464,33 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           )
         )}
 
-        {/* Base Rail */}
-        <div className="relative w-full h-7 rounded-xl bg-white/[0.04] border border-white/[0.06] overflow-hidden">
+        {/* Dedicated Top Playhead Scrubber Lane (click or drag anywhere above the red bar) */}
+        <div
+          data-testid="playhead-ruler"
+          onMouseDown={(e) => startSeekDrag(e, true)}
+          className="group/ruler absolute inset-x-0 top-0 h-[20px] flex items-center cursor-pointer z-[35]"
+        >
+          <div className="w-full h-[3px] rounded-full bg-white/[0.06] group-hover/ruler:bg-white/[0.12] transition-colors relative overflow-hidden">
+            <div
+              style={{
+                left: `${startPct}%`,
+                width: `${Math.max(0.5, endPct - startPct)}%`,
+              }}
+              className="absolute inset-y-0 bg-[#ff3b5c]/35"
+            />
+          </div>
+        </div>
+
+        {/* Subtle Hover Position Hairline */}
+        {hoverTime !== null && !dragMode && (
+          <div
+            style={{ left: `${hoverX}px` }}
+            className="pointer-events-none absolute top-[6px] bottom-0 w-[1px] -translate-x-1/2 bg-white/25 z-[22]"
+          />
+        )}
+
+        {/* Base Clip Rail (Bottom 28px) */}
+        <div className="absolute inset-x-0 bottom-0 h-7 rounded-xl bg-white/[0.04] border border-white/[0.06] overflow-hidden cursor-pointer">
           <div
             className="absolute inset-0 opacity-20 pointer-events-none"
             style={{
@@ -429,7 +515,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
                   );
                 }}
                 title={ch.title}
-                className="absolute top-0 bottom-0 w-[2px] bg-white/25 hover:bg-white/70 z-10"
+                className="absolute top-0 bottom-0 w-[2px] bg-white/25 hover:bg-white/70 z-[15]"
               />
             );
           })}
@@ -446,11 +532,13 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
 
           {/* Active Selected Clip Region */}
           <div
+            data-testid="clip-range-region"
             style={{
               left: `${startPct}%`,
               width: `${Math.max(0.5, endPct - startPct)}%`,
             }}
             onMouseDown={(e) => {
+              if (e.button !== 0) return;
               e.stopPropagation();
               dragOriginRef.current = {
                 clientX: e.clientX,
@@ -459,40 +547,66 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
               };
               setDragMode('move');
             }}
-            className="absolute top-0 bottom-0 bg-gradient-to-r from-[#ff3b5c]/25 via-[#ff3b5c]/18 to-[#ff3b5c]/25 border-y-2 border-[#ff3b5c] cursor-grab active:cursor-grabbing z-10"
+            className="absolute top-0 bottom-0 bg-gradient-to-r from-[#ff3b5c]/25 via-[#ff3b5c]/18 to-[#ff3b5c]/25 border-y-2 border-[#ff3b5c] cursor-grab active:cursor-grabbing z-[10]"
           />
         </div>
 
-        {/* Playhead Indicator */}
+        {/* Grabbable Vertical Playhead Stem (sits above red region so it's easy to drag inside selection too) */}
         <div
+          data-testid="playhead-stem"
           style={{ left: `${playheadPct}%` }}
-          className="pointer-events-none absolute top-0.5 bottom-0.5 w-[2px] -translate-x-1/2 bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)] z-20"
+          onMouseDown={(e) => startSeekDrag(e, false)}
+          className="absolute top-[18px] bottom-0 w-3.5 -translate-x-1/2 flex justify-center cursor-ew-resize z-[25]"
         >
-          <div className="w-2 h-2 rounded-full bg-white -translate-x-[3px] -translate-y-0.5 shadow" />
+          <div className="w-[2px] h-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)] rounded-b-full" />
         </div>
 
-        {/* Left (Start) Handle */}
+        {/* Left (Start) Trim Handle (aligned cleanly to bottom rail, never blocking top playhead knob) */}
         <div
+          data-testid="start-handle"
           style={{ left: `${startPct}%` }}
           onMouseDown={(e) => {
+            if (e.button !== 0) return;
             e.stopPropagation();
             setDragMode('start');
           }}
-          className="absolute top-1 bottom-1 w-3.5 -translate-x-1/2 rounded-md bg-[#ff3b5c] hover:bg-[#ff5270] shadow-[0_0_12px_rgba(255,59,92,0.55)] cursor-ew-resize z-30 flex items-center justify-center transition-transform active:scale-110"
+          className="absolute bottom-0 h-7 w-3.5 -translate-x-1/2 rounded-md bg-[#ff3b5c] hover:bg-[#ff5270] shadow-[0_0_12px_rgba(255,59,92,0.55)] cursor-ew-resize z-[30] flex items-center justify-center transition-transform active:scale-110"
         >
           <span className="w-[2px] h-3 rounded-full bg-white/90" />
         </div>
 
-        {/* Right (End) Handle */}
+        {/* Right (End) Trim Handle (aligned cleanly to bottom rail, never blocking top playhead knob) */}
         <div
+          data-testid="end-handle"
           style={{ left: `${endPct}%` }}
           onMouseDown={(e) => {
+            if (e.button !== 0) return;
             e.stopPropagation();
             setDragMode('end');
           }}
-          className="absolute top-1 bottom-1 w-3.5 -translate-x-1/2 rounded-md bg-[#ff3b5c] hover:bg-[#ff5270] shadow-[0_0_12px_rgba(255,59,92,0.55)] cursor-ew-resize z-30 flex items-center justify-center transition-transform active:scale-110"
+          className="absolute bottom-0 h-7 w-3.5 -translate-x-1/2 rounded-md bg-[#ff3b5c] hover:bg-[#ff5270] shadow-[0_0_12px_rgba(255,59,92,0.55)] cursor-ew-resize z-[30] flex items-center justify-center transition-transform active:scale-110"
         >
           <span className="w-[2px] h-3 rounded-full bg-white/90" />
+        </div>
+
+        {/* Prominent Grabbable Top Playhead Handle (highest z-index, generous 36x22px grab target above red bar) */}
+        <div
+          data-testid="playhead-handle"
+          style={{ left: `${playheadPct}%` }}
+          onMouseDown={(e) => startSeekDrag(e, false)}
+          className="group/playhead absolute top-0 h-[22px] w-9 -translate-x-1/2 z-[40] flex flex-col items-center justify-start pt-[1px] cursor-grab active:cursor-grabbing"
+          title={formatTime(displayedTime, forceHours)}
+        >
+          <div
+            className={`relative flex items-center justify-center w-[16px] h-[13px] rounded-t-[5px] rounded-b-[2px] bg-white shadow-[0_2px_10px_rgba(255,255,255,0.55),0_2px_6px_rgba(0,0,0,0.65)] transition-transform duration-100 ${
+              dragMode === 'seek'
+                ? 'scale-[1.15] ring-2 ring-white/40'
+                : 'group-hover/playhead:scale-110'
+            }`}
+          >
+            <span className="w-[2px] h-[6px] rounded-full bg-zinc-900/45" />
+            <span className="absolute left-1/2 -bottom-[4px] -translate-x-1/2 w-0 h-0 border-l-[5px] border-r-[5px] border-t-[5px] border-l-transparent border-r-transparent border-t-white" />
+          </div>
         </div>
       </div>
 

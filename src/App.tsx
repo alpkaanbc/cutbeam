@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('2.0.7');
+  const [appVersion, setAppVersion] = useState('1.0.0');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -371,7 +371,8 @@ export default function App() {
       const effectiveNow = isHlsPreview ? hlsOffset + el.currentTime : el.currentTime;
       if (
         mode === 'clip' &&
-        (effectiveNow < startTime - 0.15 || effectiveNow >= endTime - 0.15)
+        effectiveNow >= endTime - 0.15 &&
+        effectiveNow <= endTime + 0.5
       ) {
         if (isHlsPreview) {
           reloadHlsAt(startTime, true);
@@ -1007,6 +1008,7 @@ export default function App() {
               endTime={endTime}
               isPlaying={isPlaying}
               loopSelection={loopSelection}
+              isLiveSeekable={!isHlsPreview}
               chapters={video.chapters}
               storyboard={video.storyboard}
               onChangeRange={handleRangeChange}
