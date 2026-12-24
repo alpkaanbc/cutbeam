@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Pause, Play, Repeat, Volume2, VolumeX } from 'lucide-react';
 import type { ClipAspect, ClipFormat, VideoInfo } from '../../electron/types';
 import type { Translations } from '../i18n/translations';
@@ -40,17 +40,51 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.85);
   const [streamError, setStreamError] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const hasSeparateAudio = Boolean(video.previewAudioUrl);
 
   useEffect(() => {
     setStreamError(false);
-  }, [video.id, video.previewUrl]);
+  }, [video.id, video.previewUrl, video.previewAudioUrl]);
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el) return;
-    el.muted = muted;
-    el.volume = volume;
-  }, [muted, volume, videoRef]);
+    const audio = audioRef.current;
+    if (el) {
+      el.muted = hasSeparateAudio ? true : muted;
+      el.volume = volume;
+    }
+    if (audio) {
+      audio.muted = muted;
+      audio.volume = volume;
+    }
+  }, [muted, volume, videoRef, hasSeparateAudio]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      if (audio) {
+        audio.pause();
+      }
+    };
+  }, [video.id, video.previewAudioUrl]);
+
+  const syncAudioPlay = () => {
+    const el = videoRef.current;
+    const audio = audioRef.current;
+    if (!el || !audio || !hasSeparateAudio) return;
+    if (Math.abs(audio.currentTime - el.currentTime) > 0.2) {
+      audio.currentTime = el.currentTime;
+    }
+    audio.muted = muted;
+    audio.volume = volume;
+    audio.play().catch(() => {});
+  };
+
+  const syncAudioPause = () => {
+    const audio = audioRef.current;
+    if (audio) audio.pause();
+  };
 
   const handleTimeUpdate = () => {
     const el = videoRef.current;
@@ -58,9 +92,25 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     const now = el.currentTime;
     onTimeUpdate(now);
 
+    const audio = audioRef.current;
+
     // Loop cleanly inside selected clip range when loop mode is enabled
     if (loopSelection && !el.paused && now >= endTime) {
       el.currentTime = startTime;
+      if (audio && hasSeparateAudio) {
+        audio.currentTime = startTime;
+      }
+      return;
+    }
+
+    // Keep separate DASH audio track tightly in sync with video playhead
+    if (audio && hasSeparateAudio && !el.paused) {
+      if (audio.paused && audio.readyState >= 2) {
+        audio.currentTime = now;
+        audio.play().catch(() => {});
+      } else if (Math.abs(audio.currentTime - now) > 0.25) {
+        audio.currentTime = now;
+      }
     }
   };
 
@@ -85,12 +135,60 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                 }
               }}
               onTimeUpdate={handleTimeUpdate}
-              onPlay={() => onPlayingChange(true)}
-              onPause={() => onPlayingChange(false)}
-              onEnded={() => onPlayingChange(false)}
+              onPlay={() => {
+                onPlayingChange(true);
+                syncAudioPlay();
+              }}
+              onPlaying={() => {
+                syncAudioPlay();
+              }}
+              onWaiting={() => {
+                syncAudioPause();
+              }}
+              onSeeked={() => {
+                const el = videoRef.current;
+                const audio = audioRef.current;
+                if (el && audio && hasSeparateAudio) {
+                  audio.currentTime = el.currentTime;
+                  if (!el.paused) {
+                    audio.play().catch(() => {});
+                  }
+                }
+              }}
+              onPause={() => {
+                onPlayingChange(false);
+                syncAudioPause();
+              }}
+              onEnded={() => {
+                onPlayingChange(false);
+                syncAudioPause();
+              }}
               onError={() => setStreamError(true)}
               className="w-full h-full object-contain cursor-pointer bg-black"
             />
+
+            {/* Paired audio stream for DASH-only platforms (Instagram Reels, Reddit, etc.) */}
+            {video.previewAudioUrl && (
+              <audio
+                ref={audioRef}
+                src={video.previewAudioUrl}
+                preload="metadata"
+                onLoadedMetadata={() => {
+                  const el = videoRef.current;
+                  const audio = audioRef.current;
+                  if (!el || !audio) return;
+                  audio.muted = muted;
+                  audio.volume = volume;
+                  if (el.currentTime > 0) {
+                    audio.currentTime = el.currentTime;
+                  }
+                  if (!el.paused) {
+                    audio.play().catch(() => {});
+                  }
+                }}
+                className="hidden"
+              />
+            )}
 
             {/* Optional 9:16 Vertical Crop Guide Overlay */}
             {showVerticalGuide && (

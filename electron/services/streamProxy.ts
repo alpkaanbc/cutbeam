@@ -37,8 +37,8 @@ class LocalStreamProxy {
   }
 
   register(url: string, headers: Record<string, string> = {}, mimeType = 'video/mp4'): string {
-    // Keep only the latest 6 registered preview streams to keep memory lean
-    if (this.entries.size > 6) {
+    // Keep only the latest 16 registered preview streams (video + paired audio) to keep memory lean
+    if (this.entries.size > 16) {
       const oldestKey = this.entries.keys().next().value;
       if (oldestKey) this.entries.delete(oldestKey);
     }

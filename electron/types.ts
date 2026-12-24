@@ -62,6 +62,7 @@ export interface VideoInfo {
   duration: number;
   thumbnail: string;
   previewUrl: string | null;
+  previewAudioUrl?: string | null;
   availableQualities: number[];
   qualitySizes: Record<number, number>;
   chapters: VideoChapter[];
@@ -75,6 +76,7 @@ export interface VideoFormatsUpdate {
   availableQualities: number[];
   qualitySizes: Record<number, number>;
   previewUrl?: string | null;
+  previewAudioUrl?: string | null;
   chapters?: VideoChapter[];
   storyboard?: VideoStoryboard | null;
   subtitles?: SubtitleTrack[];

@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('2.0.1');
+  const [appVersion, setAppVersion] = useState('2.0.2');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -145,6 +145,8 @@ export default function App() {
           qualitySizes: update.qualitySizes || prev.qualitySizes,
           previewUrl:
             update.previewUrl !== undefined ? update.previewUrl : prev.previewUrl,
+          previewAudioUrl:
+            update.previewAudioUrl !== undefined ? update.previewAudioUrl : prev.previewAudioUrl,
           chapters:
             update.chapters && update.chapters.length > 0 ? update.chapters : prev.chapters,
           storyboard:
