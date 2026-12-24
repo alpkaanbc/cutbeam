@@ -17,6 +17,9 @@ import { appStore } from './services/store';
 import { streamProxy } from './services/streamProxy';
 import { appUpdater, getCutbeamVersion } from './services/updateService';
 
+// Allow programmatic preview playback after timeline drags, blur commits, and HLS seeks
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 let mainWindow: BrowserWindow | null = null;
 
 function getIconPath(): string | undefined {

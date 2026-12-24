@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crosshair, Minus, Play, Plus, Repeat } from 'lucide-react';
+import { Crosshair, Minus, Pause, Play, Plus, Repeat } from 'lucide-react';
 import type { VideoChapter, VideoStoryboard } from '../../electron/types';
 import type { Translations } from '../i18n/translations';
 import {
@@ -15,6 +15,7 @@ interface RangeTimelineProps {
   currentTime: number;
   startTime: number;
   endTime: number;
+  isPlaying: boolean;
   loopSelection: boolean;
   chapters: VideoChapter[];
   storyboard: VideoStoryboard | null;
@@ -71,6 +72,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   currentTime,
   startTime,
   endTime,
+  isPlaying,
   loopSelection,
   chapters,
   storyboard,
@@ -564,10 +566,15 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           <button
             type="button"
             onClick={onPreviewClip}
+            data-testid="clip-preview-toggle"
             className="h-8 px-3 rounded-xl bg-[#ff3b5c]/12 hover:bg-[#ff3b5c]/22 border border-[#ff3b5c]/30 text-[#ff8fa2] flex items-center gap-1.5 text-[12px] font-mono font-medium tabular-nums transition-colors"
             title={t.previewClip}
           >
-            <Play className="w-3 h-3 fill-current" />
+            {isPlaying ? (
+              <Pause className="w-3 h-3 fill-current" />
+            ) : (
+              <Play className="w-3 h-3 fill-current" />
+            )}
             <span>{formatDurationShort(clipLength)}</span>
           </button>
 

@@ -1064,13 +1064,15 @@ class ClipEngine {
           const storyboard = extractBestStoryboard(fullFormats) || cacheEntry.info.storyboard;
           const subtitles = extractCuratedSubtitles(fullRaw);
 
-          // Keep Phase 1 preview if already verified 206; otherwise resolve verified Phase 2 preview
+          // Keep Phase 1 preview if it's already a verified seekable HTTP stream; upgrade if missing or HLS-only
           let upgradedPreview = cacheEntry.info.previewUrl;
           let upgradedAudio = cacheEntry.info.previewAudioUrl ?? null;
-          if (!upgradedPreview) {
+          if (!upgradedPreview || upgradedPreview.includes('hls=1')) {
             const p2 = await registerPreviewStreams(fullRaw, fullFormats);
-            upgradedPreview = p2.previewUrl;
-            upgradedAudio = p2.previewAudioUrl;
+            if (p2.previewUrl && (!upgradedPreview || !p2.previewUrl.includes('hls=1'))) {
+              upgradedPreview = p2.previewUrl;
+              upgradedAudio = p2.previewAudioUrl;
+            }
           }
 
           const chapters: VideoChapter[] =

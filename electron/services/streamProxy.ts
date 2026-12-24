@@ -83,7 +83,7 @@ class LocalStreamProxy {
       createdAt: Date.now(),
     });
 
-    return `http://127.0.0.1:${this.port}/preview/${token}`;
+    return `http://127.0.0.1:${this.port}/preview/${token}?hls=1`;
   }
 
   stop(): void {
@@ -104,8 +104,9 @@ class LocalStreamProxy {
   }
 
   private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
-    const reqPath = req.url || '';
-    const match = reqPath.match(/^\/preview\/([a-f0-9]+)$/);
+    const rawUrl = req.url || '';
+    const parsedReq = new URL(rawUrl, 'http://127.0.0.1');
+    const match = parsedReq.pathname.match(/^\/preview\/([a-f0-9]+)$/);
     if (!match) {
       res.writeHead(404);
       res.end('Not found');
@@ -120,7 +121,8 @@ class LocalStreamProxy {
     }
 
     if (entry.kind === 'hls' && entry.ffmpegPath) {
-      this.proxyHlsWithFfmpeg(entry, req, res);
+      const startSec = Math.max(0, Number.parseFloat(parsedReq.searchParams.get('start') || '0') || 0);
+      this.proxyHlsWithFfmpeg(entry, startSec, req, res);
       return;
     }
 
@@ -129,6 +131,7 @@ class LocalStreamProxy {
 
   private proxyHlsWithFfmpeg(
     entry: StreamEntry,
+    startSec: number,
     clientReq: http.IncomingMessage,
     clientRes: http.ServerResponse,
   ): void {
@@ -158,9 +161,18 @@ class LocalStreamProxy {
       inputHeaderArgs.push('-headers', `${extraHeaders.join('\r\n')}\r\n`);
     }
 
-    const ffArgs: string[] = ['-hide_banner', '-loglevel', 'error', ...inputHeaderArgs, '-i', entry.url];
+    const ssArgs = startSec > 0.25 ? ['-ss', startSec.toFixed(2)] : [];
+    const ffArgs: string[] = [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      ...inputHeaderArgs,
+      ...ssArgs,
+      '-i',
+      entry.url,
+    ];
     if (entry.audioUrl) {
-      ffArgs.push(...inputHeaderArgs, '-i', entry.audioUrl, '-map', '0:v:0', '-map', '1:a:0');
+      ffArgs.push(...inputHeaderArgs, ...ssArgs, '-i', entry.audioUrl, '-map', '0:v:0', '-map', '1:a:0');
     }
     ffArgs.push(
       '-c',

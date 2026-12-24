@@ -9,6 +9,8 @@ interface VideoPreviewProps {
   video: VideoInfo;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   pendingPlayRef: React.MutableRefObject<{ time: number; autoPlay: boolean } | null>;
+  hlsOffset: number;
+  hlsSrcOverride: string | null;
   isClipMode: boolean;
   currentTime: number;
   startTime: number;
@@ -21,6 +23,7 @@ interface VideoPreviewProps {
   onToggleLoop: () => void;
   onTimeUpdate: (time: number) => void;
   onPlayingChange: (playing: boolean) => void;
+  onHlsLoopRestart: () => void;
 }
 
 export const VideoPreview: React.FC<VideoPreviewProps> = ({
@@ -28,6 +31,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   video,
   videoRef,
   pendingPlayRef,
+  hlsOffset,
+  hlsSrcOverride,
   isClipMode,
   currentTime,
   startTime,
@@ -40,6 +45,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   onToggleLoop,
   onTimeUpdate,
   onPlayingChange,
+  onHlsLoopRestart,
 }) => {
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.85);
@@ -47,11 +53,13 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const [mediaDuration, setMediaDuration] = useState(video.duration);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const hasSeparateAudio = Boolean(video.previewAudioUrl);
+  const activeVideoSrc = hlsSrcOverride || video.previewUrl;
+  const isHlsStream = Boolean(video.previewUrl && video.previewUrl.includes('hls=1'));
 
   useEffect(() => {
     setStreamError(false);
     setMediaDuration(video.duration);
-  }, [video.id, video.duration, video.previewUrl, video.previewAudioUrl]);
+  }, [video.id, video.duration, video.previewUrl, video.previewAudioUrl, hlsSrcOverride]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -64,7 +72,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       audio.muted = muted;
       audio.volume = volume;
     }
-  }, [muted, volume, videoRef, hasSeparateAudio, video.id, video.previewUrl, video.previewAudioUrl]);
+  }, [muted, volume, videoRef, hasSeparateAudio, video.id, activeVideoSrc, video.previewAudioUrl]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -95,7 +103,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const handleTimeUpdate = () => {
     const el = videoRef.current;
     if (!el) return;
-    const now = el.currentTime;
+    const rawNow = el.currentTime;
+    const now = isHlsStream ? hlsOffset + rawNow : rawNow;
     onTimeUpdate(now);
 
     const audio = audioRef.current;
@@ -105,13 +114,21 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     // - Loop OFF: cleanly stop right at endTime (unless user explicitly scrubbed well past endTime)
     if (isClipMode && !el.paused && now >= endTime && now < endTime + 2.5) {
       if (loopSelection) {
-        el.currentTime = startTime;
-        if (audio && hasSeparateAudio) {
-          audio.currentTime = startTime;
+        if (isHlsStream) {
+          el.pause();
+          onHlsLoopRestart();
+        } else {
+          el.currentTime = startTime;
+          if (audio && hasSeparateAudio) {
+            audio.currentTime = startTime;
+          }
         }
       } else {
         el.pause();
-        el.currentTime = endTime;
+        if (!isHlsStream) {
+          el.currentTime = endTime;
+        }
+        onTimeUpdate(endTime);
         if (audio && hasSeparateAudio) {
           audio.pause();
           audio.currentTime = endTime;
@@ -138,11 +155,11 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   return (
     <div className="relative w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
       <div className="relative h-full max-h-full aspect-video max-w-full rounded-2xl overflow-hidden bg-black border border-white/[0.08] shadow-[0_20px_50px_-15px_rgba(0,0,0,0.85)] group">
-        {video.previewUrl && !streamError ? (
+        {activeVideoSrc && !streamError ? (
           <>
             <video
               ref={videoRef}
-              src={video.previewUrl}
+              src={activeVideoSrc}
               poster={video.thumbnail}
               muted={hasSeparateAudio ? true : muted}
               playsInline
@@ -152,16 +169,18 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                 const el = videoRef.current;
                 if (!el) return;
                 if (Number.isFinite(el.duration) && el.duration > 0) {
-                  setMediaDuration(el.duration);
+                  setMediaDuration(isHlsStream ? Math.max(video.duration, hlsOffset + el.duration) : el.duration);
                 }
                 const pending = pendingPlayRef.current;
                 if (pending) {
                   pendingPlayRef.current = null;
-                  el.currentTime = pending.time;
+                  if (!isHlsStream) {
+                    el.currentTime = pending.time;
+                  }
                   if (pending.autoPlay) {
                     el.play().catch(() => {});
                   }
-                } else if (currentTime > 0 && Math.abs(el.currentTime - currentTime) > 0.5) {
+                } else if (!isHlsStream && currentTime > 0 && Math.abs(el.currentTime - currentTime) > 0.5) {
                   el.currentTime = currentTime;
                 }
               }}
@@ -238,7 +257,10 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
             {!isPlaying && (
               <button
                 type="button"
-                onClick={onTogglePlay}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onTogglePlay();
+                }}
                 className="absolute inset-0 flex items-center justify-center bg-black/15 transition-opacity"
                 aria-label="Play"
               >
@@ -249,11 +271,18 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
             )}
 
             {/* Minimal Bottom Overlay Controls */}
-            <div className="absolute inset-x-0 bottom-0 px-3.5 pb-3 pt-10 bg-gradient-to-t from-black/85 via-black/35 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex items-center justify-between gap-3">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-x-0 bottom-0 px-3.5 pb-3 pt-10 bg-gradient-to-t from-black/85 via-black/35 to-transparent opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 flex items-center justify-between gap-3"
+            >
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={onTogglePlay}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePlay();
+                  }}
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
                   className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors"
                 >
                   {isPlaying ? (

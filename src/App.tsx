@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('2.0.6');
+  const [appVersion, setAppVersion] = useState('2.0.7');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -61,6 +61,9 @@ export default function App() {
   // Playback & range state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingPlayRef = useRef<{ time: number; autoPlay: boolean } | null>(null);
+  const hlsNonceRef = useRef(0);
+  const [hlsOffset, setHlsOffset] = useState(0);
+  const [hlsSrcOverride, setHlsSrcOverride] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [startTime, setStartTime] = useState(0);
   const [endTime, setEndTime] = useState(15);
@@ -137,6 +140,10 @@ export default function App() {
       setProgress(p);
     });
     const offFormats = window.cutbeam.video.onFormatsReady((update) => {
+      if (update.previewUrl && !update.previewUrl.includes('hls=1')) {
+        setHlsOffset(0);
+        setHlsSrcOverride(null);
+      }
       setVideo((prev) => {
         if (!prev || prev.id !== update.videoId) return prev;
         return {
@@ -224,6 +231,9 @@ export default function App() {
         setStartTime(0);
         setEndTime(Math.min(info.duration, Math.max(10, Math.min(30, info.duration))));
         setIsPlaying(false);
+        setHlsOffset(0);
+        setHlsSrcOverride(null);
+        pendingPlayRef.current = null;
         if (!supportsClip) {
           setMode('full');
           if (format === 'gif') setFormat('mp4');
@@ -292,54 +302,98 @@ export default function App() {
     }
   };
 
-  const seekTo = useCallback((sec: number) => {
-    const el = videoRef.current;
-    setCurrentTime(sec);
-    if (el && Number.isFinite(sec)) {
-      if (el.readyState >= 1) {
-        el.currentTime = sec;
+  const isHlsPreview = Boolean(video?.previewUrl && video.previewUrl.includes('hls=1'));
+
+  const reloadHlsAt = useCallback(
+    (sec: number, autoPlay: boolean) => {
+      if (!video?.previewUrl) return;
+      const safeSec = Math.max(0, Math.floor(sec));
+      hlsNonceRef.current += 1;
+      setHlsOffset(safeSec);
+      setCurrentTime(safeSec);
+      pendingPlayRef.current = { time: safeSec, autoPlay };
+      const sep = video.previewUrl.includes('?') ? '&' : '?';
+      setHlsSrcOverride(`${video.previewUrl}${sep}start=${safeSec}&r=${hlsNonceRef.current}`);
+    },
+    [video?.previewUrl],
+  );
+
+  const seekTo = useCallback(
+    (sec: number) => {
+      const el = videoRef.current;
+      if (!Number.isFinite(sec)) return;
+      if (isHlsPreview) {
+        reloadHlsAt(sec, Boolean(el && !el.paused));
+        return;
+      }
+      setCurrentTime(sec);
+      if (el) {
+        if (el.readyState >= 1) {
+          el.currentTime = sec;
+        } else {
+          pendingPlayRef.current = { time: sec, autoPlay: false };
+        }
       } else {
         pendingPlayRef.current = { time: sec, autoPlay: false };
       }
-    } else if (Number.isFinite(sec)) {
-      pendingPlayRef.current = { time: sec, autoPlay: false };
-    }
-  }, []);
+    },
+    [isHlsPreview, reloadHlsAt],
+  );
 
-  const playFrom = useCallback((sec: number) => {
-    const el = videoRef.current;
-    setCurrentTime(sec);
-    if (el && Number.isFinite(sec)) {
-      if (el.readyState >= 1) {
-        pendingPlayRef.current = null;
-        el.currentTime = sec;
-        el.play().catch(() => {});
+  const playFrom = useCallback(
+    (sec: number) => {
+      const el = videoRef.current;
+      if (!Number.isFinite(sec)) return;
+      if (isHlsPreview) {
+        reloadHlsAt(sec, true);
+        return;
+      }
+      setCurrentTime(sec);
+      if (el) {
+        if (el.readyState >= 1) {
+          pendingPlayRef.current = null;
+          el.currentTime = sec;
+          el.play().catch(() => {});
+        } else {
+          pendingPlayRef.current = { time: sec, autoPlay: true };
+        }
       } else {
         pendingPlayRef.current = { time: sec, autoPlay: true };
       }
-    } else if (Number.isFinite(sec)) {
-      pendingPlayRef.current = { time: sec, autoPlay: true };
-    }
-  }, []);
+    },
+    [isHlsPreview, reloadHlsAt],
+  );
 
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
+      const effectiveNow = isHlsPreview ? hlsOffset + el.currentTime : el.currentTime;
       if (
         mode === 'clip' &&
-        (el.currentTime < startTime - 0.15 || el.currentTime >= endTime - 0.15)
+        (effectiveNow < startTime - 0.15 || effectiveNow >= endTime - 0.15)
       ) {
-        el.currentTime = startTime;
-        setCurrentTime(startTime);
+        if (isHlsPreview) {
+          reloadHlsAt(startTime, true);
+        } else {
+          el.currentTime = startTime;
+          setCurrentTime(startTime);
+          el.play().catch(() => {});
+        }
+        return;
       }
       el.play().catch(() => {});
     } else {
       el.pause();
     }
-  }, [mode, startTime, endTime]);
+  }, [mode, isHlsPreview, hlsOffset, startTime, endTime, reloadHlsAt]);
 
   const previewClip = useCallback(() => {
+    const el = videoRef.current;
+    if (el && !el.paused) {
+      el.pause();
+      return;
+    }
     playFrom(startTime);
   }, [playFrom, startTime]);
 
@@ -393,6 +447,9 @@ export default function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
+        if (target && target.tagName === 'BUTTON') {
+          target.blur();
+        }
         togglePlay();
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -416,8 +473,25 @@ export default function App() {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || !video || settingsOpen || historyOpen) return;
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+      if (!isTyping) {
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
   }, [
     video,
     mode,
@@ -691,6 +765,9 @@ export default function App() {
     setCustomFileName('');
     setEditingTitle(false);
     setSubtitleLang(null);
+    setHlsOffset(0);
+    setHlsSrcOverride(null);
+    pendingPlayRef.current = null;
     cachedClipRef.current = null;
   };
 
@@ -903,6 +980,8 @@ export default function App() {
             video={video}
             videoRef={videoRef}
             pendingPlayRef={pendingPlayRef}
+            hlsOffset={hlsOffset}
+            hlsSrcOverride={hlsSrcOverride}
             isClipMode={mode === 'clip'}
             currentTime={currentTime}
             startTime={startTime}
@@ -915,6 +994,7 @@ export default function App() {
             onToggleLoop={() => setLoopSelection((v) => !v)}
             onTimeUpdate={setCurrentTime}
             onPlayingChange={setIsPlaying}
+            onHlsLoopRestart={() => reloadHlsAt(startTime, true)}
           />
 
           {/* Interactive Range Timeline (Only in Clip Mode) */}
@@ -925,6 +1005,7 @@ export default function App() {
               currentTime={currentTime}
               startTime={startTime}
               endTime={endTime}
+              isPlaying={isPlaying}
               loopSelection={loopSelection}
               chapters={video.chapters}
               storyboard={video.storyboard}
