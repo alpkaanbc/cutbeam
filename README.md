@@ -15,6 +15,9 @@
   <a href="https://alpkaanbc.github.io/cutbeam">
     <img src="https://img.shields.io/badge/Website-alpkaanbc.github.io%2Fcutbeam-18181d?style=for-the-badge" alt="Website" />
   </a>
+  <a href="https://buymeacoffee.com/lodqin">
+    <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000000" alt="Buy Me a Coffee" />
+  </a>
 </p>
 
 <p align="center">
@@ -135,4 +138,4 @@ npm run dist:mac    # macOS (.dmg + .zip)
 
 ## License
 
-Released under the [MIT License](LICENSE). If Cutbeam saved you time, consider giving it a ⭐ on GitHub!
+Released under the [MIT License](LICENSE). If Cutbeam saved you time, consider giving it a ⭐ on GitHub or [buying me a coffee](https://buymeacoffee.com/lodqin) to support ongoing updates!
