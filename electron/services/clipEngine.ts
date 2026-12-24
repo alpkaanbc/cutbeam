@@ -338,21 +338,76 @@ function detectIsVertical(raw: RawYtDlpInfo, formats: RawYtDlpFormat[]): boolean
   return false;
 }
 
-function pickPreviewStreams(
+function isHlsProtocol(protocol?: string): boolean {
+  return Boolean(protocol && /^m3u8/i.test(protocol));
+}
+
+function isLikelyMuxedProgressive(f: RawYtDlpFormat): boolean {
+  if (!f.url || !isHttpProtocol(f.protocol)) return false;
+  if (f.vcodec === 'none' || f.acodec === 'none') return false;
+  if (f.ext && f.ext !== 'mp4' && f.ext !== 'webm' && f.ext !== 'mov') return false;
+  // Either explicit video+audio codecs (e.g. YouTube f18) OR muxed MP4 with unspecified codecs (e.g. X http-2176, TikTok, Instagram)
+  if (hasVideoTrack(f) && hasAudioTrack(f)) return true;
+  return Boolean(hasVideoTrack(f) && !f.acodec);
+}
+
+/**
+ * Tiny 1-byte Range probe (~100ms, 1 byte) to verify an upstream stream actually returns 200/206
+ * instead of HTTP 403 before handing it to the HTML5 <video> / <audio> player.
+ */
+async function isStreamReachable(
+  url: string,
+  baseHeaders: Record<string, string> = {},
+): Promise<boolean> {
+  try {
+    const headers: Record<string, string> = {
+      'User-Agent':
+        baseHeaders['User-Agent'] ||
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: '*/*',
+      Range: 'bytes=0-0',
+    };
+    for (const key of ['Referer', 'Origin', 'Cookie', 'Accept-Language'] as const) {
+      const val = baseHeaders[key] || baseHeaders[key.toLowerCase()];
+      if (val) headers[key] = val;
+    }
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(3500),
+    });
+    res.body?.cancel().catch(() => {});
+    return res.status === 200 || res.status === 206;
+  } catch {
+    return false;
+  }
+}
+
+async function registerPreviewStreams(
   raw: RawYtDlpInfo,
   formats: RawYtDlpFormat[],
-): { video: RawYtDlpFormat | null; audio: RawYtDlpFormat | null } {
-  // 1) Best single-file progressive stream with BOTH video + audio (native sync, e.g. YouTube 360p / X / TikTok)
-  const playableWithAudio = formats
-    .filter(
-      (f) =>
-        f.url &&
-        hasVideoTrack(f) &&
-        hasAudioTrack(f) &&
-        isHttpProtocol(f.protocol) &&
-        (!f.ext || f.ext === 'mp4' || f.ext === 'webm' || f.ext === 'mov'),
-    )
+): Promise<{
+  previewUrl: string | null;
+  previewAudioUrl: string | null;
+  primaryFormat: RawYtDlpFormat | null;
+}> {
+  const mimeForAudio = (f: RawYtDlpFormat) =>
+    f.ext === 'webm'
+      ? 'audio/webm'
+      : f.ext === 'ogg'
+        ? 'audio/ogg'
+        : f.ext === 'mp3'
+          ? 'audio/mpeg'
+          : 'audio/mp4';
+
+  // 1) Best single-file progressive streams with BOTH video + audio (YouTube f18, X http-*, TikTok, etc.)
+  const muxedCandidates = formats
+    .filter((f) => isLikelyMuxedProgressive(f))
     .sort((a, b) => {
+      const aExplicit = hasAudioTrack(a) ? 1 : 0;
+      const bExplicit = hasAudioTrack(b) ? 1 : 0;
+      if (aExplicit !== bExplicit) return bExplicit - aExplicit;
       const aMp4 = a.ext === 'mp4' ? 1 : 0;
       const bMp4 = b.ext === 'mp4' ? 1 : 0;
       if (aMp4 !== bMp4) return bMp4 - aMp4;
@@ -362,13 +417,23 @@ function pickPreviewStreams(
       return (b.height || 0) - (a.height || 0);
     });
 
-  if (playableWithAudio[0]) {
-    return { video: playableWithAudio[0], audio: null };
+  for (const cand of muxedCandidates.slice(0, 3)) {
+    const hdrs = cand.http_headers || raw.http_headers || {};
+    if (await isStreamReachable(cand.url!, hdrs)) {
+      return {
+        previewUrl: streamProxy.register(
+          cand.url!,
+          hdrs,
+          cand.ext === 'webm' ? 'video/webm' : 'video/mp4',
+        ),
+        previewAudioUrl: null,
+        primaryFormat: cand,
+      };
+    }
   }
 
-  // 2) DASH / split streams (common on Instagram Reels, Reddit, Vimeo, and some YouTube videos):
-  //    Pair the best playable HTTP video stream with the best playable HTTP audio stream!
-  const playableVideo = formats
+  // 2) DASH split streams (video-only MP4/WebM + separate audio-only M4A/WebM — Instagram Reels, Reddit, YouTube DASH)
+  const dashVideos = formats
     .filter(
       (f) =>
         f.url &&
@@ -383,13 +448,13 @@ function pickPreviewStreams(
       const aAvc = a.vcodec?.startsWith('avc1') ? 1 : 0;
       const bAvc = b.vcodec?.startsWith('avc1') ? 1 : 0;
       if (aAvc !== bAvc) return bAvc - aAvc;
-      const aCap = (a.height || 0) <= 1080 ? 1 : 0;
-      const bCap = (b.height || 0) <= 1080 ? 1 : 0;
-      if (aCap !== bCap) return bCap - aCap;
+      const aIdeal = (a.height || 0) >= 360 && (a.height || 0) <= 1080 ? 1 : 0;
+      const bIdeal = (b.height || 0) >= 360 && (b.height || 0) <= 1080 ? 1 : 0;
+      if (aIdeal !== bIdeal) return bIdeal - aIdeal;
       return (b.height || 0) - (a.height || 0);
-    })[0];
+    });
 
-  const playableAudio = formats
+  const dashAudios = formats
     .filter(
       (f) =>
         f.url &&
@@ -403,59 +468,86 @@ function pickPreviewStreams(
       const aM4a = a.ext === 'm4a' || a.acodec?.startsWith('mp4a') ? 1 : 0;
       const bM4a = b.ext === 'm4a' || b.acodec?.startsWith('mp4a') ? 1 : 0;
       if (aM4a !== bM4a) return bM4a - aM4a;
+      const aStd = (a.abr || 128) <= 192 ? 1 : 0;
+      const bStd = (b.abr || 128) <= 192 ? 1 : 0;
+      if (aStd !== bStd) return bStd - aStd;
       return (b.abr || 0) - (a.abr || 0);
-    })[0];
+    });
 
-  if (playableVideo) {
-    return { video: playableVideo, audio: playableAudio || null };
-  }
+  for (const vCand of dashVideos.slice(0, 3)) {
+    const vHdrs = vCand.http_headers || raw.http_headers || {};
+    if (!(await isStreamReachable(vCand.url!, vHdrs))) continue;
 
-  // 3) Fallback for simple extractors exposing a top-level direct URL
-  if (raw.url && /^https?:\/\//i.test(raw.url) && (!raw.ext || raw.ext === 'mp4' || raw.ext === 'webm')) {
+    let previewAudioUrl: string | null = null;
+    // Only pair separate audio when the chosen video track explicitly has no audio
+    if (vCand.acodec === 'none') {
+      for (const aCand of dashAudios.slice(0, 3)) {
+        const aHdrs = aCand.http_headers || raw.http_headers || {};
+        if (await isStreamReachable(aCand.url!, aHdrs)) {
+          previewAudioUrl = streamProxy.register(aCand.url!, aHdrs, mimeForAudio(aCand));
+          break;
+        }
+      }
+    }
+
     return {
-      video: {
-        url: raw.url,
-        ext: raw.ext || 'mp4',
-        height: raw.height,
-        width: raw.width,
-        http_headers: raw.http_headers,
-        protocol: 'https',
-      },
-      audio: null,
+      previewUrl: streamProxy.register(
+        vCand.url!,
+        vHdrs,
+        vCand.ext === 'webm' ? 'video/webm' : 'video/mp4',
+      ),
+      previewAudioUrl,
+      primaryFormat: vCand,
     };
   }
 
-  return { video: null, audio: null };
-}
+  // 3) Top-level direct URL (simple extractors)
+  if (raw.url && /^https?:\/\//i.test(raw.url) && (!raw.ext || raw.ext === 'mp4' || raw.ext === 'webm')) {
+    const hdrs = raw.http_headers || {};
+    if (await isStreamReachable(raw.url, hdrs)) {
+      return {
+        previewUrl: streamProxy.register(raw.url, hdrs, raw.ext === 'webm' ? 'video/webm' : 'video/mp4'),
+        previewAudioUrl: null,
+        primaryFormat: {
+          url: raw.url,
+          ext: raw.ext || 'mp4',
+          height: raw.height,
+          width: raw.width,
+          http_headers: hdrs,
+          protocol: 'https',
+        },
+      };
+    }
+  }
 
-function registerPreviewStreams(
-  raw: RawYtDlpInfo,
-  formats: RawYtDlpFormat[],
-): { previewUrl: string | null; previewAudioUrl: string | null; primaryFormat: RawYtDlpFormat | null } {
-  const { video, audio } = pickPreviewStreams(raw, formats);
-  const previewUrl = video?.url
-    ? streamProxy.register(
-        video.url,
-        video.http_headers || raw.http_headers || {},
-        video.ext === 'webm' ? 'video/webm' : 'video/mp4',
-      )
-    : null;
+  // 4) HLS (m3u8 / m3u8_native) live stream-copy fallback (for HLS-only X, Twitch, Kick, Vimeo videos)
+  const hlsCand = formats
+    .filter((f) => f.url && hasVideoTrack(f) && isHlsProtocol(f.protocol))
+    .sort((a, b) => {
+      const aHasAudio = a.acodec !== 'none' ? 1 : 0;
+      const bHasAudio = b.acodec !== 'none' ? 1 : 0;
+      if (aHasAudio !== bHasAudio) return bHasAudio - aHasAudio;
+      const aCap = (a.height || 0) <= 1080 ? 1 : 0;
+      const bCap = (b.height || 0) <= 1080 ? 1 : 0;
+      if (aCap !== bCap) return bCap - aCap;
+      return (b.height || 0) - (a.height || 0);
+    })[0];
 
-  const audioMime =
-    audio?.ext === 'webm'
-      ? 'audio/webm'
-      : audio?.ext === 'ogg'
-        ? 'audio/ogg'
-        : audio?.ext === 'mp3'
-          ? 'audio/mpeg'
-          : 'audio/mp4';
+  if (hlsCand?.url) {
+    try {
+      const ffmpegPath = binManager.getFfmpegPath();
+      const hdrs = hlsCand.http_headers || raw.http_headers || {};
+      return {
+        previewUrl: streamProxy.registerHls(hlsCand.url, hdrs, ffmpegPath),
+        previewAudioUrl: null,
+        primaryFormat: hlsCand,
+      };
+    } catch {
+      // ignore if ffmpeg missing
+    }
+  }
 
-  const previewAudioUrl =
-    previewUrl && audio?.url
-      ? streamProxy.register(audio.url, audio.http_headers || raw.http_headers || {}, audioMime)
-      : null;
-
-  return { previewUrl, previewAudioUrl, primaryFormat: video };
+  return { previewUrl: null, previewAudioUrl: null, primaryFormat: null };
 }
 
 function extractBestStoryboard(formats: RawYtDlpFormat[]): VideoStoryboard | null {
@@ -882,7 +974,10 @@ class ClipEngine {
     if (!youtube) {
       const raw = await this.runYtDlpJson(ytdlpPath, url, [], cookieBrowser);
       const formats = raw.formats || [];
-      const { previewUrl, previewAudioUrl, primaryFormat } = registerPreviewStreams(raw, formats);
+      const { previewUrl, previewAudioUrl, primaryFormat } = await registerPreviewStreams(
+        raw,
+        formats,
+      );
 
       const info = buildVideoInfo(raw, url, previewUrl, previewAudioUrl, true);
       const effectiveFormats: RawYtDlpFormat[] =
@@ -906,27 +1001,37 @@ class ClipEngine {
       return info;
     }
 
-    // YouTube: two-phase parallel fetch for ultra-fast Studio open
+    // YouTube: two-phase parallel fetch using multi-client fallback (avoids HTTP 403 PO-token blocks!)
     const fullPromise = this.runYtDlpJson(
       ytdlpPath,
       url,
-      ['--extractor-args', 'youtube:player_client=default,-tv;skip=translated_subs,hls'],
+      [
+        '--extractor-args',
+        'youtube:player_client=android,web_safari,default,-tv;skip=translated_subs,hls',
+      ],
       cookieBrowser,
     );
 
-    // When cookies are enabled (e.g., age-restricted / member video), use full client directly
+    // Phase 1 tries android + android_vr (~3.5-4.5s) to open Studio fast with immediate 206 preview when available
     const fastPromise =
       cookieBrowser === 'none'
         ? this.runYtDlpJson(ytdlpPath, url, [
             '--extractor-args',
-            'youtube:player_client=android_vr;skip=translated_subs',
+            'youtube:player_client=android,android_vr;skip=translated_subs',
           ]).catch(() => null)
         : Promise.resolve(null);
 
     const fastRaw = await fastPromise;
 
     if (fastRaw && fastRaw.id) {
-      const fastInfo = buildVideoInfo(fastRaw, url, null, null, false);
+      const fastPreview = await registerPreviewStreams(fastRaw, fastRaw.formats || []);
+      const fastInfo = buildVideoInfo(
+        fastRaw,
+        url,
+        fastPreview.previewUrl,
+        fastPreview.previewAudioUrl,
+        false,
+      );
       const cacheEntry: CachedVideoStreams = {
         videoId: fastInfo.id,
         fetchedAt: Date.now(),
@@ -938,7 +1043,7 @@ class ClipEngine {
       };
 
       cacheEntry.hydrationPromise = fullPromise
-        .then((fullRaw) => {
+        .then(async (fullRaw) => {
           const fullFormats = fullRaw.formats || [];
           const { availableQualities, qualitySizes } = extractHeightsAndSizes(
             fullFormats,
@@ -947,8 +1052,14 @@ class ClipEngine {
           const storyboard = extractBestStoryboard(fullFormats) || cacheEntry.info.storyboard;
           const subtitles = extractCuratedSubtitles(fullRaw);
 
-          const { previewUrl: upgradedPreview, previewAudioUrl: upgradedAudio } =
-            registerPreviewStreams(fullRaw, fullFormats);
+          // Keep Phase 1 preview if already verified 206; otherwise resolve verified Phase 2 preview
+          let upgradedPreview = cacheEntry.info.previewUrl;
+          let upgradedAudio = cacheEntry.info.previewAudioUrl ?? null;
+          if (!upgradedPreview) {
+            const p2 = await registerPreviewStreams(fullRaw, fullFormats);
+            upgradedPreview = p2.previewUrl;
+            upgradedAudio = p2.previewAudioUrl;
+          }
 
           const chapters: VideoChapter[] =
             (fullRaw.chapters || []).length > 0
@@ -996,8 +1107,8 @@ class ClipEngine {
             videoId: cacheEntry.videoId,
             availableQualities: cacheEntry.info.availableQualities,
             qualitySizes: cacheEntry.info.qualitySizes,
-            previewUrl: null,
-            previewAudioUrl: null,
+            previewUrl: cacheEntry.info.previewUrl,
+            previewAudioUrl: cacheEntry.info.previewAudioUrl ?? null,
             formatsReady: true,
           });
         });
@@ -1007,7 +1118,10 @@ class ClipEngine {
     }
 
     const fullRaw = await fullPromise;
-    const { previewUrl, previewAudioUrl } = registerPreviewStreams(fullRaw, fullRaw.formats || []);
+    const { previewUrl, previewAudioUrl } = await registerPreviewStreams(
+      fullRaw,
+      fullRaw.formats || [],
+    );
 
     const info = buildVideoInfo(fullRaw, url, previewUrl, previewAudioUrl, true);
     this.putCache(

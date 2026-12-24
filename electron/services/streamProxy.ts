@@ -1,11 +1,14 @@
+import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 
 interface StreamEntry {
+  kind: 'http' | 'hls';
   url: string;
   headers: Record<string, string>;
   mimeType: string;
+  ffmpegPath?: string;
   createdAt: number;
 }
 
@@ -36,6 +39,8 @@ class LocalStreamProxy {
     });
   }
 
+  private activeFfmpeg = new Set<ChildProcess>();
+
   register(url: string, headers: Record<string, string> = {}, mimeType = 'video/mp4'): string {
     // Keep only the latest 16 registered preview streams (video + paired audio) to keep memory lean
     if (this.entries.size > 16) {
@@ -45,6 +50,7 @@ class LocalStreamProxy {
 
     const token = crypto.randomBytes(12).toString('hex');
     this.entries.set(token, {
+      kind: 'http',
       url,
       headers,
       mimeType,
@@ -54,7 +60,34 @@ class LocalStreamProxy {
     return `http://127.0.0.1:${this.port}/preview/${token}`;
   }
 
+  registerHls(url: string, headers: Record<string, string> = {}, ffmpegPath: string): string {
+    if (this.entries.size > 16) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey) this.entries.delete(oldestKey);
+    }
+
+    const token = crypto.randomBytes(12).toString('hex');
+    this.entries.set(token, {
+      kind: 'hls',
+      url,
+      headers,
+      mimeType: 'video/mp4',
+      ffmpegPath,
+      createdAt: Date.now(),
+    });
+
+    return `http://127.0.0.1:${this.port}/preview/${token}`;
+  }
+
   stop(): void {
+    for (const child of this.activeFfmpeg) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+    this.activeFfmpeg.clear();
     if (this.server) {
       this.server.close();
       this.server = null;
@@ -79,7 +112,107 @@ class LocalStreamProxy {
       return;
     }
 
+    if (entry.kind === 'hls' && entry.ffmpegPath) {
+      this.proxyHlsWithFfmpeg(entry, req, res);
+      return;
+    }
+
     this.proxyUpstream(entry.url, entry.headers, entry.mimeType, req, res, 0);
+  }
+
+  private proxyHlsWithFfmpeg(
+    entry: StreamEntry,
+    clientReq: http.IncomingMessage,
+    clientRes: http.ServerResponse,
+  ): void {
+    if (clientReq.method === 'HEAD') {
+      clientRes.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Access-Control-Allow-Origin': '*',
+        'Cache-Control': 'no-store',
+      });
+      clientRes.end();
+      return;
+    }
+
+    const ua =
+      entry.headers['User-Agent'] ||
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const args: string[] = ['-hide_banner', '-loglevel', 'error', '-user_agent', ua];
+
+    const extraHeaders: string[] = [];
+    for (const key of ['Referer', 'Origin', 'Cookie', 'Accept-Language'] as const) {
+      const val = entry.headers[key] || entry.headers[key.toLowerCase()];
+      if (val && !/[\r\n]/.test(val)) {
+        extraHeaders.push(`${key}: ${val}`);
+      }
+    }
+    if (extraHeaders.length > 0) {
+      args.push('-headers', `${extraHeaders.join('\r\n')}\r\n`);
+    }
+
+    args.push(
+      '-i',
+      entry.url,
+      '-c',
+      'copy',
+      '-bsf:a',
+      'aac_adtstoasc',
+      '-movflags',
+      'frag_keyframe+empty_moov+default_base_moof',
+      '-f',
+      'mp4',
+      'pipe:1',
+    );
+
+    const child = spawn(entry.ffmpegPath!, args, { windowsHide: true });
+    this.activeFfmpeg.add(child);
+
+    let headerSent = false;
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (!headerSent && !clientRes.headersSent) {
+        headerSent = true;
+        clientRes.writeHead(200, {
+          'Content-Type': 'video/mp4',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+        });
+      }
+      if (!clientRes.writableEnded) {
+        clientRes.write(chunk);
+      }
+    });
+
+    const cleanup = () => {
+      this.activeFfmpeg.delete(child);
+      try {
+        if (!child.killed) child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+    };
+
+    child.on('error', () => {
+      cleanup();
+      if (!clientRes.headersSent) {
+        clientRes.writeHead(502);
+        clientRes.end('HLS remux error');
+      } else if (!clientRes.writableEnded) {
+        clientRes.end();
+      }
+    });
+
+    child.on('close', () => {
+      this.activeFfmpeg.delete(child);
+      if (!clientRes.headersSent) {
+        clientRes.writeHead(502);
+        clientRes.end('Empty HLS stream');
+      } else if (!clientRes.writableEnded) {
+        clientRes.end();
+      }
+    });
+
+    clientReq.on('close', cleanup);
   }
 
   private proxyUpstream(

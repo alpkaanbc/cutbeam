@@ -58,7 +58,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
       audio.muted = muted;
       audio.volume = volume;
     }
-  }, [muted, volume, videoRef, hasSeparateAudio]);
+  }, [muted, volume, videoRef, hasSeparateAudio, video.id, video.previewUrl, video.previewAudioUrl]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -126,6 +126,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
               ref={videoRef}
               src={video.previewUrl}
               poster={video.thumbnail}
+              muted={hasSeparateAudio ? true : muted}
               playsInline
               preload="auto"
               onClick={onTogglePlay}
