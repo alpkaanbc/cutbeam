@@ -221,7 +221,9 @@ class LocalStreamProxy {
       }
     });
 
-    clientReq.on('close', cleanup);
+    clientRes.on('close', () => {
+      if (!clientRes.writableEnded) cleanup();
+    });
   }
 
   private proxyUpstream(
@@ -313,6 +315,10 @@ class LocalStreamProxy {
           clientRes.writeHead(status, responseHeaders);
         }
 
+        upstreamRes.on('error', () => {
+          if (!clientRes.writableEnded) clientRes.end();
+        });
+
         upstreamRes.pipe(clientRes);
       },
     );
@@ -321,13 +327,15 @@ class LocalStreamProxy {
       if (!clientRes.headersSent) {
         clientRes.writeHead(502);
         clientRes.end('Upstream error');
-      } else {
+      } else if (!clientRes.writableEnded) {
         clientRes.end();
       }
     });
 
-    clientReq.on('close', () => {
-      upstreamReq.destroy();
+    clientRes.on('close', () => {
+      if (!clientRes.writableEnded) {
+        upstreamReq.destroy();
+      }
     });
 
     upstreamReq.end();

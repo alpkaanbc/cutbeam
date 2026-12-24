@@ -8,6 +8,8 @@ interface VideoPreviewProps {
   t: Translations;
   video: VideoInfo;
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  pendingPlayRef: React.MutableRefObject<{ time: number; autoPlay: boolean } | null>;
+  isClipMode: boolean;
   currentTime: number;
   startTime: number;
   endTime: number;
@@ -25,6 +27,8 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   t,
   video,
   videoRef,
+  pendingPlayRef,
+  isClipMode,
   currentTime,
   startTime,
   endTime,
@@ -96,11 +100,22 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
     const audio = audioRef.current;
 
-    // Loop cleanly inside selected clip range when loop mode is enabled
-    if (loopSelection && !el.paused && now >= endTime) {
-      el.currentTime = startTime;
-      if (audio && hasSeparateAudio) {
-        audio.currentTime = startTime;
+    // Enforce selected clip end boundary in Clip mode:
+    // - Loop ON: seamlessly restart from startTime
+    // - Loop OFF: cleanly stop right at endTime (unless user explicitly scrubbed well past endTime)
+    if (isClipMode && !el.paused && now >= endTime && now < endTime + 2.5) {
+      if (loopSelection) {
+        el.currentTime = startTime;
+        if (audio && hasSeparateAudio) {
+          audio.currentTime = startTime;
+        }
+      } else {
+        el.pause();
+        el.currentTime = endTime;
+        if (audio && hasSeparateAudio) {
+          audio.pause();
+          audio.currentTime = endTime;
+        }
       }
       return;
     }
@@ -139,7 +154,14 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
                 if (Number.isFinite(el.duration) && el.duration > 0) {
                   setMediaDuration(el.duration);
                 }
-                if (currentTime > 0 && Math.abs(el.currentTime - currentTime) > 0.5) {
+                const pending = pendingPlayRef.current;
+                if (pending) {
+                  pendingPlayRef.current = null;
+                  el.currentTime = pending.time;
+                  if (pending.autoPlay) {
+                    el.play().catch(() => {});
+                  }
+                } else if (currentTime > 0 && Math.abs(el.currentTime - currentTime) > 0.5) {
                   el.currentTime = currentTime;
                 }
               }}

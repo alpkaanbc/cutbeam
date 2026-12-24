@@ -19,6 +19,7 @@ interface RangeTimelineProps {
   chapters: VideoChapter[];
   storyboard: VideoStoryboard | null;
   onChangeRange: (start: number, end: number) => void;
+  onCommitRange: (start: number, end: number) => void;
   onSeek: (time: number) => void;
   onPreviewClip: () => void;
   onToggleLoop: () => void;
@@ -74,6 +75,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   chapters,
   storyboard,
   onChangeRange,
+  onCommitRange,
   onSeek,
   onPreviewClip,
   onToggleLoop,
@@ -89,6 +91,28 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     initStart: number;
     initEnd: number;
   }>({ clientX: 0, initStart: 0, initEnd: 0 });
+  const latestRangeRef = useRef<{ start: number; end: number }>({
+    start: startTime,
+    end: endTime,
+  });
+  const lastSeekMsRef = useRef<number>(0);
+  const debounceCommitRef = useRef<number | null>(null);
+
+  latestRangeRef.current = { start: startTime, end: endTime };
+
+  useEffect(() => {
+    return () => {
+      if (debounceCommitRef.current) window.clearTimeout(debounceCommitRef.current);
+    };
+  }, []);
+
+  const scheduleCommitRange = (nextStart: number, nextEnd: number, delayMs = 300) => {
+    if (debounceCommitRef.current) window.clearTimeout(debounceCommitRef.current);
+    debounceCommitRef.current = window.setTimeout(() => {
+      debounceCommitRef.current = null;
+      onCommitRange(nextStart, nextEnd);
+    }, delayMs);
+  };
 
   const forceHours = duration >= 3600;
   const [startDraft, setStartDraft] = useState(() => formatTime(startTime, forceHours));
@@ -124,29 +148,45 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
       if (!rect || rect.width <= 0) return;
 
       if (dragMode === 'start') {
-        const nextStart = Math.min(clientXToSeconds(e.clientX), endTime - minGap);
+        const nextStart = Math.min(clientXToSeconds(e.clientX), latestRangeRef.current.end - minGap);
         const clamped = Math.max(0, nextStart);
-        onChangeRange(clamped, endTime);
-        onSeek(clamped);
+        latestRangeRef.current = { start: clamped, end: latestRangeRef.current.end };
+        onChangeRange(clamped, latestRangeRef.current.end);
       } else if (dragMode === 'end') {
-        const nextEnd = Math.max(clientXToSeconds(e.clientX), startTime + minGap);
+        const nextEnd = Math.max(clientXToSeconds(e.clientX), latestRangeRef.current.start + minGap);
         const clamped = Math.min(duration, nextEnd);
-        onChangeRange(startTime, clamped);
-        onSeek(clamped);
+        latestRangeRef.current = { start: latestRangeRef.current.start, end: clamped };
+        onChangeRange(latestRangeRef.current.start, clamped);
       } else if (dragMode === 'move') {
         const dx = e.clientX - dragOriginRef.current.clientX;
         const deltaSec = Math.round((dx / rect.width) * duration);
         const span = dragOriginRef.current.initEnd - dragOriginRef.current.initStart;
         let nextStart = dragOriginRef.current.initStart + deltaSec;
         nextStart = Math.max(0, Math.min(duration - span, nextStart));
+        latestRangeRef.current = { start: nextStart, end: nextStart + span };
         onChangeRange(nextStart, nextStart + span);
-        onSeek(nextStart);
       } else if (dragMode === 'seek') {
-        onSeek(clientXToSeconds(e.clientX));
+        const now = Date.now();
+        if (now - lastSeekMsRef.current >= 180) {
+          lastSeekMsRef.current = now;
+          onSeek(clientXToSeconds(e.clientX));
+        }
       }
     };
 
-    const handleUp = () => setDragMode(null);
+    const handleUp = (e: MouseEvent) => {
+      const finishedMode = dragMode;
+      setDragMode(null);
+      if (finishedMode === 'start' || finishedMode === 'end' || finishedMode === 'move') {
+        if (debounceCommitRef.current) {
+          window.clearTimeout(debounceCommitRef.current);
+          debounceCommitRef.current = null;
+        }
+        onCommitRange(latestRangeRef.current.start, latestRangeRef.current.end);
+      } else if (finishedMode === 'seek') {
+        onSeek(clientXToSeconds(e.clientX));
+      }
+    };
 
     window.addEventListener('mousemove', handleMove);
     window.addEventListener('mouseup', handleUp);
@@ -154,9 +194,9 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
     };
-  }, [dragMode, duration, startTime, endTime, minGap, onChangeRange, onSeek]);
+  }, [dragMode, duration, minGap, onChangeRange, onCommitRange, onSeek]);
 
-  const applyParsedStart = (parsed: number, shouldSeek: boolean) => {
+  const applyParsedStart = (parsed: number, commitMode: 'now' | 'debounce' | 'none') => {
     const maxStart = Math.max(0, duration - minGap);
     const nextStart = Math.max(0, Math.min(parsed, maxStart));
     let nextEnd = endTime;
@@ -167,12 +207,22 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         nextEnd = Math.min(duration, nextStart + minGap);
       }
     }
-    onChangeRange(nextStart, nextEnd);
-    if (shouldSeek) onSeek(nextStart);
+    if (commitMode === 'now') {
+      if (debounceCommitRef.current) {
+        window.clearTimeout(debounceCommitRef.current);
+        debounceCommitRef.current = null;
+      }
+      onCommitRange(nextStart, nextEnd);
+    } else {
+      onChangeRange(nextStart, nextEnd);
+      if (commitMode === 'debounce') {
+        scheduleCommitRange(nextStart, nextEnd, 450);
+      }
+    }
     return nextStart;
   };
 
-  const applyParsedEnd = (parsed: number, shouldSeek: boolean) => {
+  const applyParsedEnd = (parsed: number, commitMode: 'now' | 'debounce' | 'none') => {
     const nextEnd = Math.min(duration, Math.max(minGap, parsed));
     let nextStart = startTime;
     if (nextEnd <= startTime) {
@@ -182,8 +232,18 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         nextStart = Math.max(0, nextEnd - minGap);
       }
     }
-    onChangeRange(nextStart, nextEnd);
-    if (shouldSeek) onSeek(nextEnd);
+    if (commitMode === 'now') {
+      if (debounceCommitRef.current) {
+        window.clearTimeout(debounceCommitRef.current);
+        debounceCommitRef.current = null;
+      }
+      onCommitRange(nextStart, nextEnd);
+    } else {
+      onChangeRange(nextStart, nextEnd);
+      if (commitMode === 'debounce') {
+        scheduleCommitRange(nextStart, nextEnd, 450);
+      }
+    }
     return nextEnd;
   };
 
@@ -194,7 +254,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
       setStartDraft(formatTime(startTime, forceHours));
       return;
     }
-    const applied = applyParsedStart(parsed, true);
+    const applied = applyParsedStart(parsed, 'now');
     setStartDraft(formatTime(applied, forceHours));
   };
 
@@ -205,7 +265,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
       setEndDraft(formatTime(endTime, forceHours));
       return;
     }
-    const applied = applyParsedEnd(parsed, true);
+    const applied = applyParsedEnd(parsed, 'now');
     setEndDraft(formatTime(applied, forceHours));
   };
 
@@ -215,7 +275,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     if (isCompleteTimeDraft(filtered)) {
       const parsed = parseTimeInput(filtered);
       if (parsed !== null && parsed <= duration) {
-        applyParsedStart(parsed, true);
+        applyParsedStart(parsed, 'debounce');
       }
     }
   };
@@ -226,7 +286,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
     if (isCompleteTimeDraft(filtered)) {
       const parsed = parseTimeInput(filtered);
       if (parsed !== null && parsed > 0) {
-        applyParsedEnd(parsed, true);
+        applyParsedEnd(parsed, 'debounce');
       }
     }
   };
@@ -234,23 +294,22 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
   const nudgeStart = (delta: number) => {
     const next = Math.max(0, Math.min(endTime - minGap, startTime + delta));
     onChangeRange(next, endTime);
-    onSeek(next);
+    scheduleCommitRange(next, endTime, 280);
   };
 
   const nudgeEnd = (delta: number) => {
     const next = Math.min(duration, Math.max(startTime + minGap, endTime + delta));
     onChangeRange(startTime, next);
-    onSeek(next);
+    scheduleCommitRange(startTime, next, 280);
   };
 
   const applyPresetLength = (seconds: number) => {
     const clampedLen = Math.min(duration, seconds);
     if (startTime + clampedLen <= duration) {
-      onChangeRange(startTime, startTime + clampedLen);
+      onCommitRange(startTime, startTime + clampedLen);
     } else {
       const nextStart = Math.max(0, duration - clampedLen);
-      onChangeRange(nextStart, duration);
-      onSeek(nextStart);
+      onCommitRange(nextStart, duration);
     }
   };
 
@@ -362,8 +421,10 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
                 style={{ left: `${left}%` }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
-                  onChangeRange(Math.floor(ch.startTime), Math.min(duration, Math.ceil(ch.endTime)));
-                  onSeek(Math.floor(ch.startTime));
+                  onCommitRange(
+                    Math.floor(ch.startTime),
+                    Math.min(duration, Math.ceil(ch.endTime)),
+                  );
                 }}
                 title={ch.title}
                 className="absolute top-0 bottom-0 w-[2px] bg-white/25 hover:bg-white/70 z-10"
@@ -490,7 +551,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => applyParsedStart(Math.floor(currentTime), false)}
+            onClick={() => applyParsedStart(Math.floor(currentTime), 'now')}
             className="h-8 w-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-400 hover:text-[#ff7088] transition-colors"
             title={`${t.setToCurrent} (I)`}
           >
@@ -550,7 +611,7 @@ export const RangeTimeline: React.FC<RangeTimelineProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => applyParsedEnd(Math.ceil(currentTime), false)}
+            onClick={() => applyParsedEnd(Math.ceil(currentTime), 'now')}
             className="h-8 w-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.07] flex items-center justify-center text-zinc-400 hover:text-[#ff7088] transition-colors"
             title={`${t.setToCurrent} (O)`}
           >

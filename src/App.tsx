@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('2.0.5');
+  const [appVersion, setAppVersion] = useState('2.0.6');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -60,6 +60,7 @@ export default function App() {
 
   // Playback & range state
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingPlayRef = useRef<{ time: number; autoPlay: boolean } | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [startTime, setStartTime] = useState(0);
   const [endTime, setEndTime] = useState(15);
@@ -295,7 +296,29 @@ export default function App() {
     const el = videoRef.current;
     setCurrentTime(sec);
     if (el && Number.isFinite(sec)) {
-      el.currentTime = sec;
+      if (el.readyState >= 1) {
+        el.currentTime = sec;
+      } else {
+        pendingPlayRef.current = { time: sec, autoPlay: false };
+      }
+    } else if (Number.isFinite(sec)) {
+      pendingPlayRef.current = { time: sec, autoPlay: false };
+    }
+  }, []);
+
+  const playFrom = useCallback((sec: number) => {
+    const el = videoRef.current;
+    setCurrentTime(sec);
+    if (el && Number.isFinite(sec)) {
+      if (el.readyState >= 1) {
+        pendingPlayRef.current = null;
+        el.currentTime = sec;
+        el.play().catch(() => {});
+      } else {
+        pendingPlayRef.current = { time: sec, autoPlay: true };
+      }
+    } else if (Number.isFinite(sec)) {
+      pendingPlayRef.current = { time: sec, autoPlay: true };
     }
   }, []);
 
@@ -305,24 +328,20 @@ export default function App() {
     if (el.paused) {
       if (
         mode === 'clip' &&
-        loopSelection &&
-        (el.currentTime < startTime || el.currentTime >= endTime)
+        (el.currentTime < startTime - 0.15 || el.currentTime >= endTime - 0.15)
       ) {
         el.currentTime = startTime;
+        setCurrentTime(startTime);
       }
       el.play().catch(() => {});
     } else {
       el.pause();
     }
-  }, [mode, loopSelection, startTime, endTime]);
+  }, [mode, startTime, endTime]);
 
   const previewClip = useCallback(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.currentTime = startTime;
-    setCurrentTime(startTime);
-    el.play().catch(() => {});
-  }, [startTime]);
+    playFrom(startTime);
+  }, [playFrom, startTime]);
 
   const handleRangeChange = useCallback(
     (nextStart: number, nextEnd: number) => {
@@ -334,6 +353,19 @@ export default function App() {
       }
     },
     [lastResult],
+  );
+
+  const handleRangeCommit = useCallback(
+    (nextStart: number, nextEnd: number) => {
+      setStartTime(nextStart);
+      setEndTime(nextEnd);
+      if (lastResult) {
+        setLastResult(null);
+        setLastNotice(null);
+      }
+      playFrom(nextStart);
+    },
+    [lastResult, playFrom],
   );
 
   // Keyboard shortcuts
@@ -373,11 +405,11 @@ export default function App() {
       } else if (mode === 'clip' && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         const now = Math.floor(currentTime);
-        if (now < endTime) handleRangeChange(Math.max(0, now), endTime);
+        if (now < endTime) handleRangeCommit(Math.max(0, now), endTime);
       } else if (mode === 'clip' && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         const now = Math.ceil(currentTime);
-        if (now > startTime) handleRangeChange(startTime, Math.min(video.duration, now));
+        if (now > startTime) handleRangeCommit(startTime, Math.min(video.duration, now));
       } else if (mode === 'clip' && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         setLoopSelection((v) => !v);
@@ -397,7 +429,7 @@ export default function App() {
     endTime,
     togglePlay,
     seekTo,
-    handleRangeChange,
+    handleRangeCommit,
     handleLoadUrl,
   ]);
 
@@ -870,6 +902,8 @@ export default function App() {
             t={t}
             video={video}
             videoRef={videoRef}
+            pendingPlayRef={pendingPlayRef}
+            isClipMode={mode === 'clip'}
             currentTime={currentTime}
             startTime={startTime}
             endTime={endTime}
@@ -895,6 +929,7 @@ export default function App() {
               chapters={video.chapters}
               storyboard={video.storyboard}
               onChangeRange={handleRangeChange}
+              onCommitRange={handleRangeCommit}
               onSeek={seekTo}
               onPreviewClip={previewClip}
               onToggleLoop={() => setLoopSelection((v) => !v)}
