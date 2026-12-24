@@ -375,7 +375,7 @@ async function isStreamReachable(
       method: 'GET',
       headers,
       redirect: 'follow',
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(7000),
     });
     res.body?.cancel().catch(() => {});
     return res.status === 200 || res.status === 206;
@@ -520,13 +520,16 @@ async function registerPreviewStreams(
     }
   }
 
-  // 4) HLS (m3u8 / m3u8_native) live stream-copy fallback (for HLS-only X, Twitch, Kick, Vimeo videos)
+  // 4) HLS (m3u8 / m3u8_native) live stream-copy fallback (for SABR-only YouTube, HLS-only X, Twitch, Kick, Vimeo)
   const hlsCand = formats
     .filter((f) => f.url && hasVideoTrack(f) && isHlsProtocol(f.protocol))
     .sort((a, b) => {
       const aHasAudio = a.acodec !== 'none' ? 1 : 0;
       const bHasAudio = b.acodec !== 'none' ? 1 : 0;
       if (aHasAudio !== bHasAudio) return bHasAudio - aHasAudio;
+      const aIdeal = (a.height || 0) >= 360 && (a.height || 0) <= 720 ? 1 : 0;
+      const bIdeal = (b.height || 0) >= 360 && (b.height || 0) <= 720 ? 1 : 0;
+      if (aIdeal !== bIdeal) return bIdeal - aIdeal;
       const aCap = (a.height || 0) <= 1080 ? 1 : 0;
       const bCap = (b.height || 0) <= 1080 ? 1 : 0;
       if (aCap !== bCap) return bCap - aCap;
@@ -537,8 +540,17 @@ async function registerPreviewStreams(
     try {
       const ffmpegPath = binManager.getFfmpegPath();
       const hdrs = hlsCand.http_headers || raw.http_headers || {};
+      let hlsAudioUrl: string | null = null;
+      if (hlsCand.acodec === 'none') {
+        const pairAudio =
+          dashAudios[0] ||
+          formats.find((f) => f.url && (!f.vcodec || f.vcodec === 'none') && hasAudioTrack(f));
+        if (pairAudio?.url) {
+          hlsAudioUrl = pairAudio.url;
+        }
+      }
       return {
-        previewUrl: streamProxy.registerHls(hlsCand.url, hdrs, ffmpegPath),
+        previewUrl: streamProxy.registerHls(hlsCand.url, hdrs, ffmpegPath, hlsAudioUrl),
         previewAudioUrl: null,
         primaryFormat: hlsCand,
       };
@@ -1001,23 +1013,23 @@ class ClipEngine {
       return info;
     }
 
-    // YouTube: two-phase parallel fetch using multi-client fallback (avoids HTTP 403 PO-token blocks!)
+    // YouTube: two-phase parallel fetch using web_embedded + android + default (solves SABR HTTP 403 + keeps HLS fallback!)
     const fullPromise = this.runYtDlpJson(
       ytdlpPath,
       url,
       [
         '--extractor-args',
-        'youtube:player_client=android,web_safari,default,-tv;skip=translated_subs,hls',
+        'youtube:player_client=web_embedded,android,default,-tv;skip=translated_subs',
       ],
       cookieBrowser,
     );
 
-    // Phase 1 tries android + android_vr (~3.5-4.5s) to open Studio fast with immediate 206 preview when available
+    // Phase 1 tries web_embedded + android (~3-4s) for immediate seekable HTTP 206 video+audio preview
     const fastPromise =
       cookieBrowser === 'none'
         ? this.runYtDlpJson(ytdlpPath, url, [
             '--extractor-args',
-            'youtube:player_client=android,android_vr;skip=translated_subs',
+            'youtube:player_client=web_embedded,android;skip=translated_subs',
           ]).catch(() => null)
         : Promise.resolve(null);
 

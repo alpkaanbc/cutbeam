@@ -6,6 +6,7 @@ import https from 'node:https';
 interface StreamEntry {
   kind: 'http' | 'hls';
   url: string;
+  audioUrl?: string | null;
   headers: Record<string, string>;
   mimeType: string;
   ffmpegPath?: string;
@@ -60,7 +61,12 @@ class LocalStreamProxy {
     return `http://127.0.0.1:${this.port}/preview/${token}`;
   }
 
-  registerHls(url: string, headers: Record<string, string> = {}, ffmpegPath: string): string {
+  registerHls(
+    url: string,
+    headers: Record<string, string> = {},
+    ffmpegPath: string,
+    audioUrl?: string | null,
+  ): string {
     if (this.entries.size > 16) {
       const oldestKey = this.entries.keys().next().value;
       if (oldestKey) this.entries.delete(oldestKey);
@@ -70,6 +76,7 @@ class LocalStreamProxy {
     this.entries.set(token, {
       kind: 'hls',
       url,
+      audioUrl: audioUrl || null,
       headers,
       mimeType: 'video/mp4',
       ffmpegPath,
@@ -138,7 +145,6 @@ class LocalStreamProxy {
     const ua =
       entry.headers['User-Agent'] ||
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-    const args: string[] = ['-hide_banner', '-loglevel', 'error', '-user_agent', ua];
 
     const extraHeaders: string[] = [];
     for (const key of ['Referer', 'Origin', 'Cookie', 'Accept-Language'] as const) {
@@ -147,13 +153,16 @@ class LocalStreamProxy {
         extraHeaders.push(`${key}: ${val}`);
       }
     }
+    const inputHeaderArgs: string[] = ['-user_agent', ua];
     if (extraHeaders.length > 0) {
-      args.push('-headers', `${extraHeaders.join('\r\n')}\r\n`);
+      inputHeaderArgs.push('-headers', `${extraHeaders.join('\r\n')}\r\n`);
     }
 
-    args.push(
-      '-i',
-      entry.url,
+    const ffArgs: string[] = ['-hide_banner', '-loglevel', 'error', ...inputHeaderArgs, '-i', entry.url];
+    if (entry.audioUrl) {
+      ffArgs.push(...inputHeaderArgs, '-i', entry.audioUrl, '-map', '0:v:0', '-map', '1:a:0');
+    }
+    ffArgs.push(
       '-c',
       'copy',
       '-bsf:a',
@@ -165,7 +174,7 @@ class LocalStreamProxy {
       'pipe:1',
     );
 
-    const child = spawn(entry.ffmpegPath!, args, { windowsHide: true });
+    const child = spawn(entry.ffmpegPath!, ffArgs, { windowsHide: true });
     this.activeFfmpeg.add(child);
 
     let headerSent = false;
@@ -258,12 +267,23 @@ class LocalStreamProxy {
       headers.Range = clientReq.headers.range;
     }
 
+    // Match IPv4/IPv6 family to YouTube's signed &ip= parameter to prevent 403 on dual-stack mobile hotspots
+    const ipParam = parsed.searchParams.get('ip');
+    const family: 4 | 6 | undefined = ipParam
+      ? ipParam.includes(':')
+        ? 6
+        : /^\d+\.\d+\.\d+\.\d+$/.test(ipParam)
+          ? 4
+          : undefined
+      : undefined;
+
     const transport = parsed.protocol === 'https:' ? https : http;
     const upstreamReq = transport.request(
       parsed,
       {
         method: clientReq.method === 'HEAD' ? 'HEAD' : 'GET',
         headers,
+        ...(family ? { family } : {}),
       },
       (upstreamRes) => {
         const status = upstreamRes.statusCode || 200;
