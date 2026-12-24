@@ -21,8 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/alpkaanbc/cutbeam/releases/latest"><img src="https://img.shields.io/github/v/release/alpkaanbc/cutbeam?style=flat-square&color=ff3b5c" alt="Latest Release" /></a>
-  <a href="https://github.com/alpkaanbc/cutbeam/releases"><img src="https://img.shields.io/github/downloads/alpkaanbc/cutbeam/total?style=flat-square&color=10b981" alt="Downloads" /></a>
+  <a href="https://github.com/alpkaanbc/cutbeam/releases/latest"><img src="https://img.shields.io/github/v/release/alpkaanbc/cutbeam?style=flat-square&color=ff3b5c&cacheSeconds=300&v=1.0.0" alt="Latest Release" /></a>
+  <a href="https://github.com/alpkaanbc/cutbeam/releases"><img src="https://img.shields.io/github/downloads/alpkaanbc/cutbeam/total?style=flat-square&color=10b981&cacheSeconds=300&v=1.0.0" alt="Downloads" /></a>
   <a href="https://github.com/alpkaanbc/cutbeam/stargazers"><img src="https://img.shields.io/github/stars/alpkaanbc/cutbeam?style=flat-square&color=f59e0b" alt="Stars" /></a>
   <img src="https://img.shields.io/badge/Sites-1%2C000%2B-ec4899?style=flat-square" alt="1000+ Supported Sites" />
   <img src="https://img.shields.io/badge/Languages-20-6366f1?style=flat-square" alt="20 Languages" />
