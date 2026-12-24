@@ -40,12 +40,14 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.85);
   const [streamError, setStreamError] = useState(false);
+  const [mediaDuration, setMediaDuration] = useState(video.duration);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const hasSeparateAudio = Boolean(video.previewAudioUrl);
 
   useEffect(() => {
     setStreamError(false);
-  }, [video.id, video.previewUrl, video.previewAudioUrl]);
+    setMediaDuration(video.duration);
+  }, [video.id, video.duration, video.previewUrl, video.previewAudioUrl]);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -114,8 +116,9 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
     }
   };
 
+  const effectiveDuration = Math.max(video.duration, mediaDuration);
   const showVerticalGuide = aspect === 'vertical' && format !== 'mp3' && !video.isVertical;
-  const forceHours = video.duration >= 3600;
+  const forceHours = effectiveDuration >= 3600;
 
   return (
     <div className="relative w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
@@ -131,8 +134,13 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
               preload="auto"
               onClick={onTogglePlay}
               onLoadedMetadata={() => {
-                if (videoRef.current && currentTime > 0 && Math.abs(videoRef.current.currentTime - currentTime) > 0.5) {
-                  videoRef.current.currentTime = currentTime;
+                const el = videoRef.current;
+                if (!el) return;
+                if (Number.isFinite(el.duration) && el.duration > 0) {
+                  setMediaDuration(el.duration);
+                }
+                if (currentTime > 0 && Math.abs(el.currentTime - currentTime) > 0.5) {
+                  el.currentTime = currentTime;
                 }
               }}
               onTimeUpdate={handleTimeUpdate}
@@ -235,7 +243,7 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({
 
                 <span className="font-mono text-[12px] tabular-nums text-zinc-200">
                   {formatTime(currentTime, forceHours)}
-                  <span className="text-zinc-500"> / {formatTime(video.duration, forceHours)}</span>
+                  <span className="text-zinc-500"> / {formatTime(effectiveDuration, forceHours)}</span>
                 </span>
               </div>
 

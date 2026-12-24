@@ -52,20 +52,23 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             {records.length > 0 && (
               <button
                 type="button"
                 onClick={onClearAll}
-                className="h-7 px-2 rounded-lg text-[11.5px] text-zinc-500 hover:text-red-400 hover:bg-white/[0.05] transition-colors"
+                data-testid="history-clear-all"
+                className="h-8 px-2.5 rounded-lg bg-white/[0.05] hover:bg-red-500/15 border border-white/[0.09] hover:border-red-500/35 text-[11.5px] font-medium text-zinc-200 hover:text-red-300 flex items-center gap-1.5 transition-colors"
+                title={t.clearAll}
               >
-                {t.clearAll}
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{t.clearAll}</span>
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.07] transition-colors"
             >
               <X className="w-4 h-4" />
             </button>

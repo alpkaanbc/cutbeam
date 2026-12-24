@@ -39,7 +39,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [history, setHistory] = useState<ClipRecord[]>([]);
   const [engineStatus, setEngineStatus] = useState<EngineStatus | null>(null);
-  const [appVersion, setAppVersion] = useState('2.0.3');
+  const [appVersion, setAppVersion] = useState('2.0.4');
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -109,21 +109,23 @@ export default function App() {
     Promise.all([
       window.cutbeam.settings.get(),
       window.cutbeam.history.get(),
-      window.cutbeam.engine.getStatus(),
       window.cutbeam.window.isMaximized(),
       window.cutbeam.app.getVersion(),
       window.cutbeam.app.getUpdateState(),
-    ]).then(([s, h, e, max, ver, upd]) => {
+    ]).then(([s, h, max, ver, upd]) => {
       if (!mounted) return;
       setSettings(s);
       setQuality(s.defaultQuality);
       setHistory(h);
-      setEngineStatus(e);
       setIsMaximized(max);
       setAppVersion(ver);
       if (upd.hasUpdate || upd.status !== 'idle') {
         setUpdateInfo(upd);
       }
+    });
+
+    window.cutbeam.engine.getStatus().then((e) => {
+      if (mounted) setEngineStatus(e);
     });
 
     const offMax = window.cutbeam.window.onMaximizedChange(setIsMaximized);
@@ -992,6 +994,7 @@ export default function App() {
         onClearAll={async () => {
           const next = await window.cutbeam.history.clear();
           setHistory(next);
+          showToast(t.historyEmpty);
         }}
       />
 
